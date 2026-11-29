@@ -1737,27 +1737,45 @@ async function hrDeleteConfirmed(form){
 }
 function payrollReportRows(employees){
  return employees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar')).map(emp=>({
-  name:emp.name||'—',hiredAt:emp.hired_at||'—',salary:Number(emp.salary_amount)||0,currency:emp.salary_currency||'IQD',
-  status:emp.active?'متاح للعمل':'غير متاح للعمل'
+  name:emp.name||'—',jobTitle:emp.job_title||'—',hiredAt:emp.hired_at||'—',salary:Number(emp.salary_amount)||0,currency:emp.salary_currency||'IQD'
  }));
 }
 function openPayrollReport(){
  if(!canAccess('employees','read'))return toast('ليس لديك صلاحية عرض تقرير الرواتب.',true);
  s.modal={kind:'payrollReport',activeOnly:false};render();
 }
-function payrollReportHtml(){
- if(!canAccess('employees','read'))return '';
+function payrollReportModel(){
  const rows=payrollReportRows((s.data.employees||[]).filter(emp=>!s.modal.activeOnly||emp.active));
  const rate=Number(s.settings.usd_iqd);
  const validRate=Number.isFinite(rate)&&rate>0;
- const totals=['IQD','USD'].map(currency=>({currency,amount:validRate?roundAmount(rows.reduce((n,r)=>n+convert(r.salary,r.currency,currency),0)):null}));
- return '<div class="overlay print-overlay"><div class="modal print-modal" role="dialog" aria-modal="true">'+
+ const totals=['IQD','USD'].map(currency=>({currency,amount:validRate?roundAmount(rows.reduce((n,r)=>n+convert(r.salary,r.currency,currency),0)):null,
+  label:'إجمالي الرواتب '+(currency==='IQD'?'بالدينار العراقي: ':'بالدولار الأمريكي: ')})).map(t=>({...t,value:validRate?money(t.amount,t.currency):'سعر الصرف غير صالح'}));
+ return {rows,totals,companyName:companyValue('company_name'),date:today()};
+}
+async function downloadPayrollReport(button){
+ if(!canAccess('employees','read')||s.downloadingPayrollReport)return;
+ const writer=window.RaafatReportFiles;
+ if(!writer?.download)return toast('مكوّن تنزيل التقرير غير متاح. حدّث الصفحة.',true);
+ s.downloadingPayrollReport=true;if(button)button.disabled=true;
+ try{
+  const m=payrollReportModel(),section={name:'كشف الرواتب الشهرية',columns:[
+   {key:'name',label:'اسم الموظف'},{key:'jobTitle',label:'المنصب'},{key:'hiredAt',label:'تاريخ المباشرة'},{key:'salaryText',label:'الراتب الشهري'}
+  ],rows:m.rows.map(r=>({...r,salaryText:money(r.salary,r.currency)}))};
+  await writer.download({title:'كشف الرواتب الشهرية للموظفين',companyName:m.companyName,generatedAt:m.date,sheets:[section],payrollTotals:m.totals.map(t=>({label:t.label,value:t.value}))},'pdf');
+  toast('تم تنزيل تقرير الرواتب PDF.');
+ }catch(e){toast('تعذر تنزيل التقرير: '+(e.message||String(e)),true)}
+ finally{s.downloadingPayrollReport=false;if(button)button.disabled=false}
+}
+function payrollReportHtml(){
+ if(!canAccess('employees','read'))return '';
+ const {rows,totals,companyName,date}=payrollReportModel();
+ return '<div class="overlay print-overlay payroll-report-overlay"><div class="modal print-modal payroll-report-modal" role="dialog" aria-modal="true">'+
  '<div class="modalhead noprint"><h2>معاينة تقرير الرواتب</h2><button class="close" type="button" data-action="close">'+uiIcon('x',18)+'</button></div>'+
- '<div class="toolbar noprint"><label><input type="checkbox" id="payrollReportActiveOnly" '+(s.modal.activeOnly?'checked':'')+'> الموظفون المتاحون للعمل فقط</label><button class="btn" type="button" data-action="print">'+uiIcon('printer',16)+' طباعة التقرير</button></div>'+
- '<article class="payroll-report" dir="rtl"><header><h2>'+E(companyValue('company_name'))+'</h2><h1>كشف الرواتب الشهرية للموظفين</h1><p>تاريخ إعداد التقرير: '+E(today())+' — عدد الموظفين: '+rows.length+'</p></header>'+
- '<table><thead><tr><th>ت</th><th>اسم الموظف</th><th>تاريخ المباشرة</th><th>الراتب الشهري</th></tr></thead><tbody>'+
- (rows.length?rows.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+E(r.name)+'</td><td>'+E(r.hiredAt)+'</td><td>'+E(money(r.salary,r.currency))+'</td></tr>').join(''):'<tr><td colspan="4">لا توجد سجلات</td></tr>')+
- '</tbody></table><div class="payroll-report-totals">'+totals.map(t=>'<p>إجمالي الرواتب '+(t.currency==='IQD'?'بالدينار العراقي: ':'بالدولار الأمريكي: ')+E(validRate?money(t.amount,t.currency):'سعر الصرف غير صالح')+'</p>').join('')+'</div>'+
+ '<div class="toolbar noprint"><label><input type="checkbox" id="payrollReportActiveOnly" '+(s.modal.activeOnly?'checked':'')+'> الموظفون المتاحون للعمل فقط</label><button class="btn" type="button" data-action="print">'+uiIcon('printer',16)+' طباعة التقرير</button><button class="btn secondary" type="button" data-payroll-report-download>'+uiIcon('download',16)+' تنزيل PDF</button></div>'+
+ '<article class="payroll-report" dir="rtl"><header><h2>'+E(companyName)+'</h2><h1>كشف الرواتب الشهرية للموظفين</h1><p>تاريخ إعداد التقرير: '+E(date)+' — عدد الموظفين: '+rows.length+'</p></header>'+
+ '<table><thead><tr><th>ت</th><th>اسم الموظف</th><th>المنصب</th><th>تاريخ المباشرة</th><th>الراتب الشهري</th></tr></thead><tbody>'+
+ (rows.length?rows.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+E(r.name)+'</td><td>'+E(r.jobTitle)+'</td><td>'+E(r.hiredAt)+'</td><td>'+E(money(r.salary,r.currency))+'</td></tr>').join(''):'<tr><td colspan="5">لا توجد سجلات</td></tr>')+
+ '</tbody></table><div class="payroll-report-totals">'+totals.map(t=>'<div class="payroll-total-chip '+(t.currency==='USD'?'usd':'iqd')+'"><small>'+E(t.label)+'</small><strong dir="auto">'+E(t.value)+'</strong></div>').join('')+'</div>'+
  '<footer>مسؤول الحسابات: __________________ &nbsp; &nbsp; المدير المفوض: __________________</footer></article></div></div>';
 }
 
@@ -3729,6 +3747,7 @@ function bind(){
  });
  document.querySelectorAll('[data-hr-delete]').forEach(x=>x.onclick=()=>{const [kind,id]=x.dataset.hrDelete.split(':');openHRDelete(kind,id)});
  document.querySelectorAll('[data-payroll-report]').forEach(x=>x.onclick=openPayrollReport);
+ document.querySelectorAll('[data-payroll-report-download]').forEach(x=>x.onclick=()=>downloadPayrollReport(x));
  if($('#payrollReportActiveOnly'))$('#payrollReportActiveOnly').onchange=e=>{s.modal.activeOnly=e.target.checked;render()};
  document.querySelectorAll('[data-payroll-create]').forEach(x=>x.onclick=()=>openPayrollPayment(x.dataset.payrollCreate));
  document.querySelectorAll('[data-payroll-receipt]').forEach(x=>x.onclick=()=>downloadPayrollReceipt(x.dataset.payrollReceipt));
