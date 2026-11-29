@@ -1688,6 +1688,77 @@ async function saveStaffRole(form){
  finally{s.savingStaff=false}
 }
 
+function canDeleteHR(){return s.demo||s.staff?.role==='admin'}
+function openHRDelete(kind,id){
+ if(!canDeleteHR())return toast('الحذف متاح للمدير فقط.',true);
+ const table=kind==='employee'?'employees':'payroll_payments',row=lookup(table,id);
+ if(!row)return toast('السجل غير موجود.',true);
+ s.modal={kind:'hrDelete',table,data:row};render();
+}
+function hrDeleteDialog(){
+ const {table,data:row}=s.modal,employee=table==='employees';
+ const history=employee?employeePayrollPayments(row.id):[];
+ const legacy=employee?(s.data.company_expenses||[]).filter(x=>x.employee_id===row.id):[];
+ const name=employee?row.name:payrollReceiptPayload(row).employeeName;
+ return '<div class="overlay"><div class="modal customer-delete-modal" role="dialog" aria-modal="true">'+
+ '<div class="modalhead"><h2>'+(employee?'حذف الموظف':'حذف سجل صرف الراتب')+'</h2><button class="close" type="button" data-action="close">'+uiIcon('x',18)+'</button></div>'+
+ '<div class="customer-delete-warning"><strong>حذف نهائي — لا يمكن التراجع عنه</strong><p>'+E(name)+' — '+
+ (employee?'سيتم حذف الموظف و'+history.length+' من سجلات صرف رواتبه ووصولاتها فقط.': 'السند '+E(row.receipt_number)+'، راتب شهر '+E(String(row.salary_month).slice(0,7))+'، المبلغ '+E(money(row.amount,row.currency))+'. لن يُحذف الموظف أو أي راتب آخر.')+
+ '</p><p>احتفظ بنسخة من السجلات المالية قبل التأكيد.</p></div>'+
+ (legacy.length?'<p class="notice">الموظف مرتبط بمصروفات قديمة؛ لا يمكن حذفه حتى لا تضيع بياناتها. يمكن تعطيله من التعديل.</p>':'')+
+ '<form id="hrDeleteForm"><label class="field"><span>اكتب كلمة حذف للتأكيد</span><input id="hrDeleteConfirmation" name="confirm" autocomplete="off" required'+(legacy.length?' disabled':'')+'></label>'+
+ '<div class="actions"><button class="btn secondary" type="button" data-action="close">إلغاء</button><button class="btn danger" id="hrDeleteSubmit" type="submit" disabled>'+uiIcon('trash',16)+' حذف نهائي</button></div></form></div></div>';
+}
+async function hrDeleteConfirmed(form){
+ if(s.deletingHR||s.modal?.kind!=='hrDelete'||!canDeleteHR())return;
+ if(String(new FormData(form).get('confirm')||'').trim()!=='حذف')return toast('اكتب حذف للتأكيد.',true);
+ const {table,data:row}=s.modal,employee=table==='employees';
+ if(employee&&(s.data.company_expenses||[]).some(x=>x.employee_id===row.id))return toast('لا يمكن حذف موظف مرتبط بمصروفات قديمة.',true);
+ s.deletingHR=true;const button=$('#hrDeleteSubmit');if(button)button.disabled=true;
+ try{
+  if(!s.demo){
+   if(employee){
+    const {data,error}=await s.client.rpc('raafat_delete_employee',{p_employee_id:row.id});
+    if(error)throw error;
+    if(data?.deleted_employees!==1||data?.employee_id!==row.id)throw Error('لم يؤكد الخادم حذف الموظف.');
+   }else{
+    const {data,error}=await s.client.from('payroll_payments').delete().eq('id',row.id).eq('employee_id',row.employee_id).select('id').single();
+    if(error||data?.id!==row.id)throw Error(error?.message||'لم يؤكد الخادم حذف السجل.');
+   }
+  }
+  s.data[table]=s.data[table].filter(x=>x.id!==row.id);
+  if(employee){s.data.payroll_payments=s.data.payroll_payments.filter(x=>x.employee_id!==row.id);if(s.employeeFocus===row.id)s.employeeFocus=null}
+  else s.employeeFocus=row.employee_id;
+  s.modal=null;s.view='employees';
+  if(s.demo)render();else await load();
+  toast(employee?'تم حذف الموظف وسجلات رواتبه.':'تم حذف سجل الراتب وتحديث إجمالي الرواتب المصروفة.');
+ }catch(e){toast('تعذر الحذف: '+(e.message||String(e)),true);if(button)button.disabled=false}
+ finally{s.deletingHR=false}
+}
+function payrollReportRows(employees){
+ return employees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar')).map(emp=>({
+  name:emp.name||'—',hiredAt:emp.hired_at||'—',salary:Number(emp.salary_amount)||0,currency:emp.salary_currency||'IQD',
+  status:emp.active?'متاح للعمل':'غير متاح للعمل'
+ }));
+}
+function openPayrollReport(){
+ if(!canAccess('employees','read'))return toast('ليس لديك صلاحية عرض تقرير الرواتب.',true);
+ s.modal={kind:'payrollReport',activeOnly:false};render();
+}
+function payrollReportHtml(){
+ if(!canAccess('employees','read'))return '';
+ const rows=payrollReportRows((s.data.employees||[]).filter(emp=>!s.modal.activeOnly||emp.active));
+ const totals=['IQD','USD'].map(currency=>({currency,amount:rows.filter(r=>r.currency===currency).reduce((n,r)=>n+r.salary,0)}));
+ return '<div class="overlay print-overlay"><div class="modal print-modal" role="dialog" aria-modal="true">'+
+ '<div class="modalhead noprint"><h2>معاينة تقرير الرواتب</h2><button class="close" type="button" data-action="close">'+uiIcon('x',18)+'</button></div>'+
+ '<div class="toolbar noprint"><label><input type="checkbox" id="payrollReportActiveOnly" '+(s.modal.activeOnly?'checked':'')+'> الموظفون المتاحون للعمل فقط</label><button class="btn" type="button" data-action="print">'+uiIcon('printer',16)+' طباعة التقرير</button></div>'+
+ '<article class="payroll-report" dir="rtl"><header><h2>'+E(companyValue('company_name'))+'</h2><h1>كشف الرواتب الشهرية للموظفين</h1><p>تاريخ إعداد التقرير: '+E(today())+' — عدد الموظفين: '+rows.length+'</p></header>'+
+ '<table><thead><tr><th>ت</th><th>اسم الموظف</th><th>تاريخ المباشرة</th><th>الراتب الشهري</th><th>الحالة</th></tr></thead><tbody>'+
+ (rows.length?rows.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+E(r.name)+'</td><td>'+E(r.hiredAt)+'</td><td>'+E(money(r.salary,r.currency))+'</td><td>'+E(r.status)+'</td></tr>').join(''):'<tr><td colspan="5">لا توجد سجلات</td></tr>')+
+ '</tbody></table><div class="payroll-report-totals">'+totals.map(t=>'<p>إجمالي الرواتب: '+E(money(t.amount,t.currency))+'</p>').join('')+'</div>'+
+ '<footer>مسؤول الحسابات: __________________ &nbsp; &nbsp; المدير المفوض: __________________</footer></article></div></div>';
+}
+
 function employeeSalaryExpenses(employeeId){
  return (s.data.company_expenses||[])
   .filter(row=>row.employee_id===employeeId&&expenseLineItems(row).some(item=>item.category==='salaries'))
@@ -1719,7 +1790,7 @@ async function downloadPayrollReceipt(id){
  if(!generator?.download)return toast('قالب وصل الرواتب غير متاح. حدّث الصفحة.',true);
  try{
   await generator.download(payrollReceiptPayload(payment));
-  toast('تم تنزيل وصل راتب '+payrollReceiptPayload(payment).employeeName+' بقياس نصف A4.');
+  toast('تم تنزيل وصل راتب '+payrollReceiptPayload(payment).employeeName+'.');
  }catch(error){toast('تعذر تنزيل الوصل: '+(error.message||String(error)),true)}
 }
 function openPayrollPayment(employeeId){
@@ -1741,7 +1812,7 @@ function payrollPaymentHtml(){
  const dept=EXPENSE_DEPARTMENTS.find(([code])=>code===employee.department)?.[1]||'—';
  return '<div class="overlay"><div class="modal payroll-payment-modal" role="dialog" aria-modal="true">'+
   '<div class="modalhead"><div><h2>صرف راتب موظف</h2>'+
-  '<p class="subtle">تسجل الدفعة في كشف الرواتب حصراً، وتصدر وصل استلام مستقل بقياس نصف A4.</p></div>'+
+  '<p class="subtle">تسجل الدفعة في كشف الرواتب حصراً، وتصدر وصل استلام مستقل جاهز للطباعة.</p></div>'+
   '<button class="close" type="button" data-action="close">'+uiIcon('x',18)+'</button></div>'+
   '<div class="payroll-payee"><div><small>اسم الموظف المستلم</small><strong>'+E(employee.name)+'</strong>'+
   '<span>'+E(employee.job_title||'موظف')+' • '+E(dept)+'</span></div>'+
@@ -1773,7 +1844,7 @@ function payrollReceiptReadyHtml(){
   '<h3>'+E(payload.employeeName)+'</h3>'+
   '<p>تم اعتماد مبلغ '+E(money(payload.amount,payload.currency))+' مقابل راتب '+E(payload.salaryMonth)+'.</p>'+
   '<p class="subtle">رقم الوصل: <b>'+E(payload.receiptNumber)+'</b> — الصرف بواسطة '+E(payload.paidBy)+'</p>'+
-  '<p class="subtle">وصل رسمي A5 (نصف A4) جاهز للطباعة والتوقيع من الموظف ومسؤول الصرف.</p>'+
+  '<p class="subtle">وصل رسمي جاهز للطباعة والتوقيع من الموظف ومسؤول الصرف.</p>'+
   '<div class="actions"><button class="btn" type="button" data-payroll-receipt="'+E(payment.id)+'">'+
    uiIcon('download',17)+' تحميل وصل استلام الراتب PDF</button>'+
    '<button class="btn secondary" type="button" data-action="close">إغلاق</button></div></div></div>';
@@ -1845,20 +1916,23 @@ function employeesOverview(){
   '<div class="box hr-stat"><small>'+E(label)+'</small><strong>'+E(value)+'</strong></div>').join('')+'</div>'+
   '<div class="notice">صرف الرواتب وأرشفتها وتحميل وصولات الاستلام صار من هنا فقط. الرواتب السابقة المسجلة داخل المصروفات محفوظة كأرشيف، وليست ضمن فواتير المصروفات الجديدة.</div>'+
   '<div class="toolbar"><input id="search" class="search" placeholder="بحث باسم الموظف أو قسمه..." value="'+E(s.search)+'">'+
+   '<button type="button" class="btn secondary" data-payroll-report>'+uiIcon('printer',16)+' طباعة تقرير الرواتب</button>'+
    (canAccess('employees','edit')?'<button type="button" class="btn" data-new="employees">'+uiIcon('plus',16)+' إضافة موظف</button>':'')+
   '</div><div class="box tablewrap"><table class="table"><thead><tr>'+
-  '<th>اسم الموظف</th><th>المسمّى والقسم</th><th>الراتب الشهري</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>'+
+  '<th>اسم الموظف</th><th>المسمّى والقسم</th><th>تاريخ المباشرة</th><th>الراتب الشهري</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>'+
   (shown.length?shown.map(emp=>
    '<tr><td><strong>'+E(emp.name)+'</strong><small class="subtle hr-phone">'+E(emp.phone||'')+'</small></td>'+
    '<td>'+E(emp.job_title||'—')+'<small class="subtle hr-phone">'+
     E(EXPENSE_DEPARTMENTS.find(([code])=>code===emp.department)?.[1]||'—')+'</small></td>'+
+   '<td>'+E(emp.hired_at||'—')+'</td>'+
    '<td>'+E(money(emp.salary_amount,emp.salary_currency||'IQD'))+'</td>'+
-   '<td>'+E(emp.active?'فعال':'غير فعال')+'</td>'+
+   '<td>'+E(emp.active?'متاح للعمل':'غير متاح للعمل')+'</td>'+
    '<td class="hr-actions">'+
    (canAccess('employees','edit')?'<button class="linkbtn" data-edit="employees:'+E(emp.id)+'">'+uiIcon('pencil',14)+' تعديل</button>':'')+
    (canAccess('payroll','edit')?'<button class="linkbtn" type="button" data-payroll-create="'+E(emp.id)+'">'+uiIcon('wallet',14)+' صرف راتب</button>':'')+
-   '<button class="linkbtn" type="button" data-employee-history="'+E(emp.id)+'">'+uiIcon('history',14)+' سجل الرواتب</button></td></tr>'
-  ).join(''):'<tr><td colspan="5" class="empty">لا يوجد موظفون مطابقون.</td></tr>')+'</tbody></table></div>'+
+   '<button class="linkbtn" type="button" data-employee-history="'+E(emp.id)+'">'+uiIcon('history',14)+' سجل الرواتب</button>'+
+   (canDeleteHR()?'<button type="button" class="linkbtn customer-delete-link" data-hr-delete="employee:'+E(emp.id)+'">'+uiIcon('trash',14)+' حذف الموظف</button>':'')+'</td></tr>'
+  ).join(''):'<tr><td colspan="6" class="empty">لا يوجد موظفون مطابقون.</td></tr>')+'</tbody></table></div>'+
   (selected?'<section class="box hr-history"><div class="hr-history-top"><h3>الرواتب والسندات — '+E(selected.name)+'</h3>'+
   '<button class="btn secondary mini" type="button" data-employee-history="">إغلاق السجل</button></div>'+
   (history.length?'<div class="tablewrap"><table class="table"><thead><tr>'+
@@ -1867,7 +1941,7 @@ function employeesOverview(){
     '<tr><td>'+E(pay.receipt_number)+'</td><td>'+E(String(pay.salary_month).slice(0,7))+'</td>'+
     '<td>'+E(pay.paid_at)+'</td><td>'+E(money(pay.amount,pay.currency))+'</td>'+
     '<td>'+E(pay.paid_by)+'</td><td><button type="button" class="linkbtn" data-payroll-receipt="'+E(pay.id)+'">'+
-      uiIcon('download',15)+' تحميل PDF</button></td></tr>').join('')+'</tbody></table></div>':
+      uiIcon('download',15)+' تحميل PDF</button>'+(canDeleteHR()?'<button type="button" class="linkbtn customer-delete-link" data-hr-delete="payroll:'+E(pay.id)+'">'+uiIcon('trash',14)+' حذف السجل</button>':'')+'</td></tr>').join('')+'</tbody></table></div>':
    '<p class="notice">ماكو دفعات راتب حديثة لهذا الموظف بعد.</p>')+
   (old.length?'<div class="hr-legacy"><h4>الأرشيف السابق من المصروفات</h4>'+
    old.map(row=>'<p>'+E(row.expense_date)+' — '+E(row.title)+' — '+E(money(expensePaidAmount(row),row.currency))+
@@ -2337,6 +2411,7 @@ function customerPricingInfo(v){
 
 function fieldHtml(f,v,all){
  let [id,label,type,required,opts]=f, val=v?.[id]??'',req=required?'required':'',k=s.modal?.table;
+ if(k==='employees'&&id==='active')return '<label class="field"><span>'+E(label)+'</span><select name="active" required><option value="true"'+(String(val)!=='false'?' selected':'')+'>متاح للعمل</option><option value="false"'+(String(val)==='false'?' selected':'')+'>غير متاح للعمل</option></select></label>';
  if(k==='packages'&&v.pricing_mode==='sqm_month'&&['width_m','height_m','area_m2'].includes(id))return '';
  if(k==='customer_contracts'&&id==='rented_area_m2'&&lookup('packages',v.package_id)?.pricing_mode!=='sqm_month')return '';
  if(k==='ad_sites'&&id==='code'){
@@ -2831,6 +2906,8 @@ function modalHtml(){
  if(s.modal?.kind==='customerPdfEditor')return customerPdfEditorHtml();
  if(s.modal?.kind==='landlordPdfEditor')return landlordPdfEditorHtml();
  if(s.modal?.kind==='staffRoleEditor')return staffRoleEditorHtml();
+ if(s.modal?.kind==='hrDelete')return hrDeleteDialog();
+ if(s.modal?.kind==='payrollReport')return payrollReportHtml();
  if(s.modal?.kind==='payrollPayment')return payrollPaymentHtml();
  if(s.modal?.kind==='payrollReceiptReady')return payrollReceiptReadyHtml();
  let m=s.modal,k=m.table,v=m.data||{},meta=defs[k];if(m.kind==='preview')return k==='customer_contracts'?customerContractPreview(v):previewHtml(v);
@@ -3648,6 +3725,9 @@ function bind(){
  document.querySelectorAll('[data-clear-campaign-payment-focus]').forEach(button=>button.onclick=()=>{
   s.campaignPaymentFocusId=null;s.search='';render();
  });
+ document.querySelectorAll('[data-hr-delete]').forEach(x=>x.onclick=()=>{const [kind,id]=x.dataset.hrDelete.split(':');openHRDelete(kind,id)});
+ document.querySelectorAll('[data-payroll-report]').forEach(x=>x.onclick=openPayrollReport);
+ if($('#payrollReportActiveOnly'))$('#payrollReportActiveOnly').onchange=e=>{s.modal.activeOnly=e.target.checked;render()};
  document.querySelectorAll('[data-payroll-create]').forEach(x=>x.onclick=()=>openPayrollPayment(x.dataset.payrollCreate));
  document.querySelectorAll('[data-payroll-receipt]').forEach(x=>x.onclick=()=>downloadPayrollReceipt(x.dataset.payrollReceipt));
  document.querySelectorAll('[data-staff-new]').forEach(x=>x.onclick=()=>openStaffRoleEditor());
@@ -3673,6 +3753,7 @@ function bind(){
  document.querySelectorAll('[data-site-deactivate]').forEach(x=>x.onclick=()=>deactivateSite(x.dataset.siteDeactivate));
  document.querySelectorAll('[data-expense-proof]').forEach(x=>x.onclick=()=>showExpenseTransferProof(x.dataset.expenseProof));
  for(const [formId,inputId,buttonId,handler] of [
+  ['hrDeleteForm','hrDeleteConfirmation','hrDeleteSubmit',hrDeleteConfirmed],
   ['deleteCampaignForm','deleteCampaignConfirmation','deleteCampaignSubmit',deleteCampaignConfirmed],
   ['deleteLandlordForm','deleteLandlordConfirmation','deleteLandlordSubmit',deleteLandlordConfirmed],
   ['deleteExpenseForm','deleteExpenseConfirmation','deleteExpenseSubmit',deleteExpenseConfirmed],
