@@ -21,7 +21,7 @@ function fixture(role='admin'){
  const window={};
  const app=new Function('localStorage','document','crypto','createClient','window','FormData','File','setTimeout',
   source+'\nreturn {s,canAccess,adminRoleLabel,employeesOverview,employeePayrollPayments,'+
-  'openPayrollPayment,payrollPaymentHtml,savePayrollPayment,payrollReceiptPayload,payrollReceiptReadyHtml,openHRDelete,hrDeleteConfirmed,payrollReportRows,openPayrollReport,payrollReportHtml,fieldHtml,'+
+  'openPayrollPayment,payrollPaymentHtml,savePayrollPayment,payrollReceiptPayload,payrollReceiptReadyHtml,openHRDelete,hrDeleteConfirmed,payrollReportRows,openPayrollReport,payrollReportHtml,payrollReportModel,downloadPayrollReport,fieldHtml,'+
   'expenseOverview,expenseInvoiceValidated,staffAdminView,openStaffRoleEditor,staffRoleEditorHtml,saveStaffRole,toAuthEmail,displayStaffLogin,render};'
  )({getItem:k=>memory[k]||null,setItem:(k,v)=>memory[k]=v},doc,
   {randomUUID:()=> 'generated-'+(++nextId)},()=>{},window,FakeFormData,FakeFile,()=>{});
@@ -179,4 +179,21 @@ test('salary register contains hire dates and dual-currency totals and deletion 
  s.demo=false;s.staff={role:'custom_admin',active:true,permissions:['employees.read','payroll.read']};
  app.openHRDelete('employee','employee-2');
  assert.equal(s.modal,null);
+});
+
+test('chosen due month is printed in salary register and controls the PDF filename rather than the generation date',async()=>{
+ const {app,window}=fixture();
+ app.openPayrollReport();
+ app.s.modal.dueMonth='2026-09';
+ assert.match(app.payrollReportHtml(),/شهر استحقاق الرواتب/);
+ assert.match(app.payrollReportHtml(),/أيلول 2026/);
+ assert.equal(app.payrollReportModel().dueMonth,'2026-09');
+ let captured;
+ window.RaafatReportFiles={download:async(report,format)=>{captured={report,format}}};
+ await app.downloadPayrollReport({disabled:false});
+ assert.equal(captured.format,'pdf');
+ assert.equal(captured.report.filenameBase,'كشف-الرواتب-2026-09');
+ assert.equal(captured.report.monthLabel,'أيلول 2026');
+ assert.match(captured.report.title,/أيلول 2026/);
+ assert.equal(captured.report.sheets[0].rows.length,1);
 });
