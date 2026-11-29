@@ -1748,14 +1748,16 @@ function openPayrollReport(){
 function payrollReportHtml(){
  if(!canAccess('employees','read'))return '';
  const rows=payrollReportRows((s.data.employees||[]).filter(emp=>!s.modal.activeOnly||emp.active));
- const totals=['IQD','USD'].map(currency=>({currency,amount:rows.filter(r=>r.currency===currency).reduce((n,r)=>n+r.salary,0)}));
+ const rate=Number(s.settings.usd_iqd);
+ const validRate=Number.isFinite(rate)&&rate>0;
+ const totals=['IQD','USD'].map(currency=>({currency,amount:validRate?roundAmount(rows.reduce((n,r)=>n+convert(r.salary,r.currency,currency),0)):null}));
  return '<div class="overlay print-overlay"><div class="modal print-modal" role="dialog" aria-modal="true">'+
  '<div class="modalhead noprint"><h2>معاينة تقرير الرواتب</h2><button class="close" type="button" data-action="close">'+uiIcon('x',18)+'</button></div>'+
  '<div class="toolbar noprint"><label><input type="checkbox" id="payrollReportActiveOnly" '+(s.modal.activeOnly?'checked':'')+'> الموظفون المتاحون للعمل فقط</label><button class="btn" type="button" data-action="print">'+uiIcon('printer',16)+' طباعة التقرير</button></div>'+
  '<article class="payroll-report" dir="rtl"><header><h2>'+E(companyValue('company_name'))+'</h2><h1>كشف الرواتب الشهرية للموظفين</h1><p>تاريخ إعداد التقرير: '+E(today())+' — عدد الموظفين: '+rows.length+'</p></header>'+
- '<table><thead><tr><th>ت</th><th>اسم الموظف</th><th>تاريخ المباشرة</th><th>الراتب الشهري</th><th>الحالة</th></tr></thead><tbody>'+
- (rows.length?rows.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+E(r.name)+'</td><td>'+E(r.hiredAt)+'</td><td>'+E(money(r.salary,r.currency))+'</td><td>'+E(r.status)+'</td></tr>').join(''):'<tr><td colspan="5">لا توجد سجلات</td></tr>')+
- '</tbody></table><div class="payroll-report-totals">'+totals.map(t=>'<p>إجمالي الرواتب: '+E(money(t.amount,t.currency))+'</p>').join('')+'</div>'+
+ '<table><thead><tr><th>ت</th><th>اسم الموظف</th><th>تاريخ المباشرة</th><th>الراتب الشهري</th></tr></thead><tbody>'+
+ (rows.length?rows.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+E(r.name)+'</td><td>'+E(r.hiredAt)+'</td><td>'+E(money(r.salary,r.currency))+'</td></tr>').join(''):'<tr><td colspan="4">لا توجد سجلات</td></tr>')+
+ '</tbody></table><div class="payroll-report-totals">'+totals.map(t=>'<p>إجمالي الرواتب '+(t.currency==='IQD'?'بالدينار العراقي: ':'بالدولار الأمريكي: ')+E(validRate?money(t.amount,t.currency):'سعر الصرف غير صالح')+'</p>').join('')+'</div>'+
  '<footer>مسؤول الحسابات: __________________ &nbsp; &nbsp; المدير المفوض: __________________</footer></article></div></div>';
 }
 
