@@ -1,10 +1,10 @@
-/* Raafat | A5 official payroll payment receipt (half A4).
+/* Raafat | Full-page official payroll payment receipt.
  * No editable employee signature is synthesized. Both signatures remain blank
  * to be signed by the real receiver and disburser on a printed receipt.
  */
 (function(scope){
  'use strict';
- const W=420.94,H=595.28,SCALE=2.5;
+ const W=420.94,H=595.28,PAGE_W=595.28,PAGE_H=841.89,SCALE=3;
  const FONT='Cairo, Tahoma, Arial, sans-serif';
  const PDF_SOURCES=[
   'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js',
@@ -60,7 +60,7 @@
   rect(30,27,W-60,95,'#f1f7f7',13);
   write(tidy(receipt.companyName||'شركة رأفت للدعاية والإعلان والتجارة العامة'),W/2,55,13,800,'#18545a','center');
   write('وصل استلام راتب',W/2,85,20,800,'#1e4854','center');
-  write('PAYROLL RECEIPT  •  A5',W/2,105,8,500,'#607e87','center');
+  write('PAYROLL RECEIPT',W/2,105,8,500,'#607e87','center');
   const number=tidy(receipt.receiptNumber);
   write('رقم الوصل: '+number,W-35,151,11,700,'#204b59');
   write('التاريخ: '+tidy(receipt.paidAt),35,151,10,600,'#405765','left');
@@ -88,10 +88,10 @@
   const pdf=await pdfLib.PDFDocument.create();
   pdf.setTitle('وصل راتب '+tidy(payload.receiptNumber)+' — '+tidy(payload.employeeName));
   pdf.setCreator('شركة رأفت');
-  const page=pdf.addPage([W,H]);
+  const page=pdf.addPage([PAGE_W,PAGE_H]);
   const canvas=paint(payload);
   const png=await pdf.embedPng(await fetch(canvas.toDataURL('image/png')).then(r=>r.arrayBuffer()));
-  page.drawImage(png,{x:0,y:0,width:W,height:H});
+  page.drawImage(png,{x:0,y:0,width:PAGE_W,height:PAGE_H});
   return new Blob([await pdf.save({useObjectStreams:false})],{type:'application/pdf'});
  }
  async function download(payload){
@@ -103,5 +103,5 @@
   setTimeout(()=>URL.revokeObjectURL(url),120000);
   return blob;
  }
- scope.RaafatPayrollReceipt=Object.freeze({generate,download,paint,size:[W,H]});
+ scope.RaafatPayrollReceipt=Object.freeze({generate,download,paint,size:[PAGE_W,PAGE_H]});
 })(window);
