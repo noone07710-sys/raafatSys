@@ -149,17 +149,20 @@ test('full-page salary receipt has A4 dimensions without paper-size labels',asyn
   assert.ok(text.some(line=>line.includes(value)),'receipt must contain '+value);
 });
 
-test('salary register contains hire dates and work status and deletion isolates selected employee and payment',async()=>{
+test('salary register contains hire dates and dual-currency totals and deletion isolates selected employee and payment',async()=>{
  const {app}=fixture(),{s}=app;
  s.data.employees[0].hired_at='2025-01-01';
  s.data.employees.push({id:'employee-2',name:'موظف آخر',hired_at:'2026-01-01',salary_amount:200,salary_currency:'USD',active:false});
  s.data.payroll_payments=[{id:'p1',employee_id:'employee-1',amount:400000,currency:'IQD'},{id:'p2',employee_id:'employee-1',amount:100000,currency:'IQD'},{id:'p3',employee_id:'employee-2',amount:200,currency:'USD'}];
  app.openPayrollReport();
  assert.match(app.payrollReportHtml(),/2025-01-01/);
- assert.match(app.payrollReportHtml(),/متاح للعمل/);
+ assert.doesNotMatch(app.payrollReportHtml(),/<th>الحالة<\/th>/);
+ assert.match(app.payrollReportHtml(),/إجمالي الرواتب بالدينار العراقي: 700,000/);
+ assert.match(app.payrollReportHtml(),/إجمالي الرواتب بالدولار الأمريكي: 466\.67/);
  assert.match(app.payrollReportHtml(),/400,000/);
  s.modal.activeOnly=true;
  assert.doesNotMatch(app.payrollReportHtml(),/موظف آخر/);
+ assert.match(app.payrollReportHtml(),/إجمالي الرواتب بالدولار الأمريكي: 266\.67/);
  app.openHRDelete('payroll','p1');
  await app.hrDeleteConfirmed({values:{confirm:'حذف'}});
  assert.equal(s.data.payroll_payments.length,2);
