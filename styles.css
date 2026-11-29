@@ -1111,3 +1111,23 @@
  .campaign-payments-focus{align-items:stretch}
  .campaign-payments-focus .btn{width:100%}
 }
+
+/* Payroll register: independent print sheet */
+.payroll-report{background:#fff;color:#192b32;padding:24px;border:1px solid #d6e2df;border-radius:8px;overflow-wrap:anywhere}
+.payroll-report header{text-align:center;margin-bottom:20px;border-bottom:2px solid #216456;padding-bottom:12px}
+.payroll-report header h2{font-size:16px;color:#216456;margin-bottom:8px}
+.payroll-report header h1{font-size:21px;margin-bottom:8px}
+.payroll-report header p{font-size:12px;margin:0;color:#536761}
+.payroll-report table{border-collapse:collapse;width:100%;font-size:13px;color:#192b32}
+.payroll-report th,.payroll-report td{border:1px solid #d4e1dd;padding:9px 7px;text-align:right}
+.payroll-report th{background:#216456;color:#fff}
+.payroll-report tbody tr:nth-child(even){background:#f1f6f4}
+.payroll-report-totals{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;font-weight:700}
+.payroll-report footer{margin-top:36px;font-size:12px;line-height:2.5}
+@media print{
+ .payroll-report{padding:0!important;border:0!important;border-radius:0!important;color:#111!important;background:#fff!important}
+ .payroll-report thead{display:table-header-group}
+ .payroll-report tr,.payroll-report-totals,.payroll-report footer{break-inside:avoid}
+ .payroll-report table{font-size:11px}
+ .payroll-report th,.payroll-report td{padding:7px 5px}
+}
