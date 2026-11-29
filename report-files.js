@@ -184,7 +184,7 @@
  // in ONE real table on the first page. In particular, national IDs must never
  // be pushed onto a separate column panel that looks like a missing field.
  const COMPACT_WIDTHS={
-  'كشف الرواتب الشهرية':{name:330,jobTitle:300,hiredAt:190,salaryText:240},
+  'كشف الرواتب الشهرية':{name:330,jobTitle:300,hiredAt:190,salaryText:263},
   'العقارات والقطع حسب المالك':{
    ownerName:136,nationalId:153,phone:116,propertyName:132,
    dimensions:112,area:93,quantity:62,siteSummary:248
@@ -255,6 +255,8 @@
   const doc=await PDFLib.PDFDocument.create();
   doc.setTitle(report.title);doc.setAuthor(report.companyName||'Raafat Sys');
   doc.setCreator('Raafat Sys — Tabular Reports');
+  const isPayroll=Array.isArray(report.payrollTotals);
+  const rowFont=isPayroll?17:ROW_FONT,rowLine=isPayroll?23:ROW_LINE,headerFont=isPayroll?16:HEADER_FONT,headerHeight=isPayroll?49:HEADER_HEIGHT;
   let ctx=null,canvas=null,y=0,pageNo=0;
   const text=(value,x,baseline,size=10,color='#1e3430',bold=false)=>{
    ctx.font=(bold?'700 ':'500 ')+size+'px Cairo, Tahoma, Arial, sans-serif';
@@ -270,17 +272,17 @@
     canvas.toBlob(blob=>blob?blob.arrayBuffer().then(resolve,reject):
      reject(Error('تعذر رسم صفحة PDF')),'image/png')):
     await fetch(canvas.toDataURL('image/png')).then(r=>r.arrayBuffer());
-   const image=await doc.embedPng(bytes),size=report.payrollTotals?[841.89,595.28]:[PAGE.width,PAGE.height],p=doc.addPage(size);
+   const image=await doc.embedPng(bytes),size=isPayroll?[841.89,595.28]:[PAGE.width,PAGE.height],p=doc.addPage(size);
    p.drawImage(image,{x:0,y:0,width:size[0],height:size[1]});
    canvas=null;ctx=null;
   }
   function paintHeader(sheet,part,partCount,cols,widths){
    fill(0,0,PAGE.width,PAGE.height,'#ffffff');
    fill(0,0,PAGE.width,9,'#164638');
-   text(report.companyName||'شركة رأفت',PAGE.width-PAGE.margin,32,12,'#285544',true);
-   text(report.title,PAGE.width-PAGE.margin,61,17,'#143c30',true);
-   text(sheet.name+' — جدول '+part+' من '+partCount,PAGE.width-PAGE.margin,86,12,'#48695d',true);
-   text('عدد السجلات: '+(sheet.rows||[]).length,PAGE.margin+135,82,10,'#536960');
+   text(report.companyName||'شركة رأفت',PAGE.width-PAGE.margin,32,isPayroll?17:12,'#285544',true);
+   text(report.title,PAGE.width-PAGE.margin,65,isPayroll?26:17,'#143c30',true);
+   text(isPayroll&&report.monthLabel?'شهر الاستحقاق: '+report.monthLabel:sheet.name+' — جدول '+part+' من '+partCount,PAGE.width-PAGE.margin,88,isPayroll?15:12,'#48695d',true);
+   text('عدد السجلات: '+(sheet.rows||[]).length,PAGE.margin+155,85,isPayroll?14:10,'#536960');
    fill(PAGE.margin,98,W,1,'#dce6e0');
    fill(PAGE.margin,PAGE.height-39,W,1,'#dce6e0');
    text('صفحة '+pageNo,PAGE.margin+79,PAGE.height-18,9,'#667875');
@@ -291,39 +293,42 @@
    let right=PAGE.width-PAGE.margin;
    for(let c=0;c<allCols.length;c++){
     const width=allWidths[c];
-    fill(right-width,y,width,HEADER_HEIGHT,'#164638');
-    stroke(right-width,y,width,HEADER_HEIGHT,'#4b806c');
-    const lines=arabicLines(ctx,allCols[c].label,width-12,HEADER_FONT);
+    fill(right-width,y,width,headerHeight,'#164638');
+    stroke(right-width,y,width,headerHeight,'#4b806c');
+    const lines=arabicLines(ctx,allCols[c].label,width-12,headerFont);
     const maxLines=Math.min(3,lines.length);
-    const baseline=y+14+Math.max(0,(3-maxLines)*5);
-    for(let j=0;j<maxLines;j++)text(lines[j],right-7,baseline+j*13,HEADER_FONT,'#ffffff',true);
+    const baseline=y+(isPayroll?29-(maxLines-1)*8:14+Math.max(0,(3-maxLines)*5));
+    for(let j=0;j<maxLines;j++)text(lines[j],right-7,baseline+j*(isPayroll?17:13),headerFont,'#ffffff',true);
     right-=width;
    }
-   y+=HEADER_HEIGHT;
+   y+=headerHeight;
   }
   async function startPage(sheet,part,partCount,cols,widths){
    await flush();
    pageNo++;
    canvas=document.createElement('canvas');
-   canvas.width=PAGE.width*1.65;canvas.height=PAGE.height*1.65;
+   const scale=isPayroll?2:1.65;
+   canvas.width=PAGE.width*scale;canvas.height=PAGE.height*scale;
    ctx=canvas.getContext('2d');
    if(!ctx)throw Error('تعذر تهيئة رسم صفحات PDF');
-   ctx.scale(1.65,1.65);ctx.direction='rtl';
+   ctx.scale(scale,scale);ctx.direction='rtl';
    paintHeader(sheet,part,partCount,cols,widths);
   }
   async function drawRow(sheet,row,index,part,partCount,cols,widths){
    const widthsAll=[40,...widths],fields=[{key:'_index'},...cols],rowData={...row,_index:index+1};
-   const cells=fields.map((col,ci)=>arabicLines(ctx,showCell(rowData[col.key]),widthsAll[ci]-13,ROW_FONT));
+   const cells=fields.map((col,ci)=>arabicLines(ctx,showCell(rowData[col.key]),widthsAll[ci]-13,rowFont));
+   const padding=isPayroll?Math.max(13,Math.min(65,Math.floor((PAGE.bottom-PAGE.top-headerHeight-166)/Math.max(1,sheet.rows.length)-rowLine))):13;
    let offset=0,continued=false;
    // Tall notes wrap naturally and continue in the NEXT TABLE ROW on a later page
    // rather than losing text or forcing a single record to occupy its own page.
    const longest=Math.max(1,...cells.map(lines=>lines.length));
    while(offset<longest){
-    const available=PAGE.bottom-y-13;
-    const maxLines=Math.floor((available-13)/ROW_LINE);
+    const reserve=isPayroll&&index===sheet.rows.length-1?145:0;
+    const available=PAGE.bottom-y-13-reserve;
+    const maxLines=Math.floor((available-padding)/rowLine);
     if(maxLines<1){await startPage(sheet,part,partCount,cols,widths);continue}
     const drawn=Math.min(longest-offset,maxLines);
-    const height=13+drawn*ROW_LINE;
+    const height=padding+drawn*rowLine;
     const background=index%2===0?'#f1f6f3':'#ffffff';
     let right=PAGE.width-PAGE.margin;
     for(let ci=0;ci<fields.length;ci++){
@@ -331,10 +336,10 @@
      fill(right-width,y,width,height,background);
      stroke(right-width,y,width,height);
      const chunk=cells[ci].slice(offset,offset+drawn);
-     if(ci===0&&continued)text(String(index+1)+'…',right-7,y+16,ROW_FONT,'#4a655c',true);
+     if(ci===0&&continued)text(String(index+1)+'…',right-7,y+(isPayroll?padding/2+17:16),rowFont,'#4a655c',true);
      else for(let li=0;li<chunk.length;li++){
       const color=ci===0?'#275c44':'#192d2a';
-      text(chunk[li],right-7,y+17+li*ROW_LINE,ROW_FONT,color,ci===0);
+      text(chunk[li],right-7,y+(isPayroll?padding/2+18:17)+li*rowLine,rowFont,color,ci===0);
      }
      right-=width;
     }
@@ -392,7 +397,7 @@
   if(!['xlsx','pdf'].includes(format))throw Error('صيغة الملف غير مدعومة');
   const file=format==='xlsx'?xlsx(report):await pdf(report);
   const date=String(report.generatedAt||new Date().toISOString()).slice(0,10);
-  const title=filename(report.title)+'-'+date+'.'+format;
+  const title=filename(report.filenameBase||report.title+'-'+date)+'.'+format;
   const url=URL.createObjectURL(file);
   const a=document.createElement('a');a.href=url;a.download=title;
   document.body.appendChild(a);a.click();a.remove();
