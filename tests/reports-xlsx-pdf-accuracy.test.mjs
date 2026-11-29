@@ -284,3 +284,22 @@ test('owner and customer summary PDF datasets are kept separate from full Excel 
   assert.ok(report.pdfSheets[0].rows.length>0);
  }
 });
+
+
+test('deleted campaigns and their stale contracts, receipts and site links do not enter customer or finance reports',()=>{
+ const d=fixtures();
+ d.campaigns=d.campaigns.filter(c=>c.id!=='camp-1');
+ d.customer_contracts.push({id:'legacy',customer_id:'cust-1',campaign_id:null,campaign_title_snapshot:'حملة قديمة محذوفة'});
+ const r=build('customers',d,opts);
+ assert.equal(r.counts.customers,2);
+ assert.equal(r.counts.campaigns,1);
+ assert.equal(r.counts.sites,0);
+ assert.equal(r.counts.contracts,0);
+ assert.equal(r.sheets.find(s=>s.name==='دفعات الزبائن').rows.length,0);
+ assert.equal(r.sheets.find(s=>s.name==='الزبائن').rows[0].campaignCount,1);
+ assert.ok(!JSON.stringify(r.pdfSheets).includes('حملة الدولار'));
+ assert.ok(!JSON.stringify(r).includes('حملة قديمة محذوفة'));
+ const finance=build('finance',d,opts);
+ assert.equal(finance.counts.campaigns,1);
+ assert.equal(finance.counts.payments,0);
+});
