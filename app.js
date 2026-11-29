@@ -1303,6 +1303,51 @@ async function deleteExpenseConfirmed(form){
  }finally{s.deletingExpense=false}
 }
 
+function campaignDeleteStats(id){
+ const payments=s.data.campaign_payments.filter(x=>x.campaign_id===id);
+ return {contracts:s.data.customer_contracts.filter(x=>x.campaign_id===id).length,
+  payments:payments.length,paid:payments.reduce((n,x)=>n+Number(x.amount||0),0),
+  siteLinks:s.data.campaign_sites.filter(x=>x.campaign_id===id).length};
+}
+function openCampaignDelete(id){
+ if(!s.demo&&s.staff?.role!=='admin')return toast('حذف الحملات متاح للمدير فقط.',true);
+ const campaign=lookup('campaigns',id);
+ if(!campaign)return toast('الحملة غير موجودة.',true);
+ s.modal={kind:'deleteCampaign',table:'campaigns',data:campaign};render();
+}
+function campaignDeleteDialog(campaign){
+ const count=campaignDeleteStats(campaign.id);
+ return '<div class="overlay"><div class="modal customer-delete-modal" role="dialog" aria-modal="true" aria-labelledby="deleteCampaignTitle">'+
+ '<div class="modalhead"><h2 id="deleteCampaignTitle">حذف الحملة الإعلانية</h2><button type="button" class="close" data-action="close" aria-label="إلغاء الحذف">'+uiIcon('x',19)+'</button></div>'+
+ '<div class="customer-delete-warning"><strong>حذف نهائي — لا يمكن التراجع عنه</strong><p>سيتم حذف حملة <b>'+E(campaign.title)+'</b> وعقودها ودفعاتها ووصولاتها وروابط القطع فقط. يبقى الزبون وحملاته الأخرى والمواقع الأصلية محفوظة.</p>'+
+ '<p>المبلغ المسدد: '+E(money(count.paid,campaign.currency))+' — احتفظ بنسخة من السجلات المالية قبل الحذف.</p></div>'+
+ '<div class="customer-delete-stats">'+[['عقود الحملة',count.contracts],['الدفعات والوصولات',count.payments],['ارتباطات القطع',count.siteLinks]].map(([label,n])=>'<div><small>'+E(label)+'</small><strong>'+n+'</strong></div>').join('')+'</div>'+
+ '<form id="deleteCampaignForm"><input type="hidden" name="campaign_id" value="'+E(campaign.id)+'"><label class="field"><span>اكتب كلمة <b>حذف</b> للتأكيد</span><input name="confirm" id="deleteCampaignConfirmation" autocomplete="off" required></label>'+
+ '<div class="actions"><button class="btn secondary" type="button" data-action="close">إلغاء</button><button class="btn danger" type="submit" id="deleteCampaignSubmit" disabled>'+uiIcon('trash',16)+' حذف الحملة نهائياً</button></div></form></div></div>';
+}
+async function deleteCampaignConfirmed(form){
+ if(s.deletingCampaign||s.modal?.kind!=='deleteCampaign')return;
+ if(!s.demo&&s.staff?.role!=='admin')return toast('حذف الحملات متاح للمدير فقط.',true);
+ const campaign=s.modal.data,fields=new FormData(form);
+ if(String(fields.get('confirm')||'').trim()!=='حذف'||fields.get('campaign_id')!==campaign.id)return toast('اكتب حذف للتأكيد.',true);
+ s.deletingCampaign=true;
+ const button=$('#deleteCampaignSubmit');if(button)button.disabled=true;
+ try{
+  if(!s.demo){
+   const {data,error}=await s.client.rpc('raafat_delete_campaign_cascade',{p_campaign_id:campaign.id});
+   if(error)throw error;
+   if(data?.deleted_campaigns!==1||data?.campaign_id!==campaign.id)throw Error('لم يؤكد الخادم حذف الحملة.');
+  }
+  for(const table of ['customer_contracts','campaign_payments','campaign_sites'])s.data[table]=s.data[table].filter(x=>x.campaign_id!==campaign.id);
+  s.data.campaigns=s.data.campaigns.filter(x=>x.id!==campaign.id);
+  if(s.campaignPaymentFocusId===campaign.id)s.campaignPaymentFocusId=null;
+  s.modal=null;s.view='campaigns';s.search='';s.filter='all';
+  if(s.demo)render();else await load();
+  toast('تم حذف الحملة وسجلاتها المرتبطة بنجاح.');
+ }catch(e){toast('تعذر حذف الحملة: '+(e.message||String(e)),true);if(button)button.disabled=false}
+ finally{s.deletingCampaign=false}
+}
+
 function customerCascadeStats(customerId){
  const campaigns=s.data.campaigns.filter(row=>row.customer_id===customerId);
  const ids=new Set(campaigns.map(row=>row.id));
@@ -1986,7 +2031,7 @@ function listing(k){
  });
  let labelsBy={campaign_payments:'تسجيل دفعة'};
  return (k==='packages'?packageCatalog():'')+(k==='leases'?'<div class="notice">هذه العقود بين شركة رأفت ومالكي البنايات لاستئجار الأسطح فقط، وليست عقود الزبائن.</div>':k==='customer_contracts'?'<div class="notice">عقود الزبائن للكابينات أو الأسطح تُنشأ من الباقات الإعلانية، وهي مستقلة عن عقود ملاك البنايات.</div>':'')+'<div class="toolbar"><div class="filters"><input class="search" style="width:min(320px,85vw)" id="search" placeholder="'+(k==='customers'?'ابحث باسم العميل أو رقم هاتفه...':k==='leases'?'ابحث باسم المالك أو رقم العقد أو اسم السطح...':k==='customer_contracts'?'ابحث باسم الزبون أو رقم العقد...':'بحث بالاسم أو الرقم أو الموقع...')+'" value="'+E(s.search)+'">'+(k==='customers'?'<select id="statusfilter" class="search" style="width:150px">'+[['all','جميع الحالات'],['active','فعال'],['inactive','غير فعال'],['inquiry','استفسار']].map(([v,t])=>'<option value="'+v+'" '+(s.filter===v?'selected':'')+'>'+t+'</option>').join('')+'</select>':'')+'</div><button class="btn" data-new="'+k+'">'+uiIcon('plus',16)+(labelsBy[k]||'إضافة جديد')+'</button></div><div class="box tablewrap"><table class="table"><thead><tr>'+columns[k].map(x=>'<th>'+x[1]+'</th>').join('')+'<th>إجراءات</th></tr></thead><tbody>'+ (rows.length?rows.map(row=>'<tr>'+columns[k].map(([f])=>'<td>'+showVal(k,row,f)+'</td>').join('')+'<td'+(['leases','customer_contracts'].includes(k)?' class="lease-row-actions-cell"':'')+'>'+(k==='leases'?leaseRowActions(row):k==='customer_contracts'?customerContractRowActions(row):'<button class="linkbtn" data-edit="'+k+':'+row.id+'">'+uiIcon('pencil',14)+' تفاصيل / تعديل</button>')+(k==='landlords'&&s.staff?.role==='admin'?'<button class="linkbtn customer-delete-link" type="button" data-delete-landlord="'+E(row.id)+'">'+uiIcon('trash',14)+' حذف المالك</button>':'')+
- (k==='ad_sites'&&(s.demo||s.staff?.role==='admin')?'<button type="button" class="linkbtn customer-delete-link" data-delete-site="'+E(row.id)+'">'+uiIcon('trash',14)+' حذف الموقع</button>':'')+(k==='customers'?'<button class="linkbtn" data-new-linked="campaigns|customer_id|'+row.id+'">'+uiIcon('plus',14)+' حملة</button>'+(s.staff?.role==='admin'?'<button type="button" class="linkbtn customer-delete-link" data-delete-customer="'+E(row.id)+'">'+uiIcon('trash',14)+' حذف</button>':''):'')+'</td></tr>').join(''):'<tr><td colspan="9" class="empty">لا توجد سجلات مطابقة</td></tr>')+'</tbody></table></div><p class="subtle" style="margin-top:13px">عدد السجلات الظاهرة: '+rows.length+'. يتم تحميل كل السجلات الموجودة حالياً بالقاعدة.</p>';
+ (k==='campaigns'&&(s.demo||s.staff?.role==='admin')?'<button type="button" class="linkbtn customer-delete-link" data-delete-campaign="'+E(row.id)+'">'+uiIcon('trash',14)+' حذف الحملة</button>':'')+(k==='ad_sites'&&(s.demo||s.staff?.role==='admin')?'<button type="button" class="linkbtn customer-delete-link" data-delete-site="'+E(row.id)+'">'+uiIcon('trash',14)+' حذف الموقع</button>':'')+(k==='customers'?'<button class="linkbtn" data-new-linked="campaigns|customer_id|'+row.id+'">'+uiIcon('plus',14)+' حملة</button>'+(s.staff?.role==='admin'?'<button type="button" class="linkbtn customer-delete-link" data-delete-customer="'+E(row.id)+'">'+uiIcon('trash',14)+' حذف</button>':''):'')+'</td></tr>').join(''):'<tr><td colspan="9" class="empty">لا توجد سجلات مطابقة</td></tr>')+'</tbody></table></div><p class="subtle" style="margin-top:13px">عدد السجلات الظاهرة: '+rows.length+'. يتم تحميل كل السجلات الموجودة حالياً بالقاعدة.</p>';
 }
 
 function reportPermissions(kind){
@@ -2789,6 +2834,7 @@ function modalHtml(){
  if(s.modal?.kind==='payrollPayment')return payrollPaymentHtml();
  if(s.modal?.kind==='payrollReceiptReady')return payrollReceiptReadyHtml();
  let m=s.modal,k=m.table,v=m.data||{},meta=defs[k];if(m.kind==='preview')return k==='customer_contracts'?customerContractPreview(v):previewHtml(v);
+ if(m.kind==='deleteCampaign')return campaignDeleteDialog(v);
  if(m.kind==='deleteCustomer')return customerDeleteDialog(v);
  if(m.kind==='deleteLandlord')return landlordDeleteDialog(v);
  if(m.kind==='deleteExpense')return expenseDeleteDialog(v);
@@ -3618,6 +3664,7 @@ function bind(){
  if($('#activitySearch'))$('#activitySearch').oninput=e=>{s.activityQuery=e.target.value;render();$('#activitySearch')?.focus()};
  if($('#activityAction'))$('#activityAction').onchange=e=>{s.activityAction=e.target.value;render()};
  document.querySelectorAll('[data-edit]').forEach(x=>x.onclick=()=>{let [k,id]=x.dataset.edit.split(':');openForm(k,lookup(k,id))});
+ document.querySelectorAll('[data-delete-campaign]').forEach(x=>x.onclick=()=>openCampaignDelete(x.dataset.deleteCampaign));
  document.querySelectorAll('[data-delete-customer]').forEach(x=>x.onclick=()=>openCustomerDelete(x.dataset.deleteCustomer));
  document.querySelectorAll('[data-delete-landlord]').forEach(x=>x.onclick=()=>openLandlordDelete(x.dataset.deleteLandlord));
  document.querySelectorAll('[data-delete-expense]').forEach(x=>x.onclick=()=>openExpenseDelete(x.dataset.deleteExpense));
@@ -3626,6 +3673,7 @@ function bind(){
  document.querySelectorAll('[data-site-deactivate]').forEach(x=>x.onclick=()=>deactivateSite(x.dataset.siteDeactivate));
  document.querySelectorAll('[data-expense-proof]').forEach(x=>x.onclick=()=>showExpenseTransferProof(x.dataset.expenseProof));
  for(const [formId,inputId,buttonId,handler] of [
+  ['deleteCampaignForm','deleteCampaignConfirmation','deleteCampaignSubmit',deleteCampaignConfirmed],
   ['deleteLandlordForm','deleteLandlordConfirmation','deleteLandlordSubmit',deleteLandlordConfirmed],
   ['deleteExpenseForm','deleteExpenseConfirmation','deleteExpenseSubmit',deleteExpenseConfirmed],
   ['deleteSiteForm','deleteSiteConfirmation','deleteSiteSubmit',deleteSiteConfirmed]
