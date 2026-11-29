@@ -317,7 +317,7 @@
   async function drawRow(sheet,row,index,part,partCount,cols,widths){
    const widthsAll=[40,...widths],fields=[{key:'_index'},...cols],rowData={...row,_index:index+1};
    const cells=fields.map((col,ci)=>arabicLines(ctx,showCell(rowData[col.key]),widthsAll[ci]-13,rowFont));
-   const padding=isPayroll?Math.max(13,Math.min(65,Math.floor((PAGE.bottom-PAGE.top-headerHeight-166)/Math.max(1,sheet.rows.length)-rowLine))):13;
+   const padding=isPayroll?Math.max(13,Math.min(125,Math.floor((PAGE.bottom-PAGE.top-headerHeight-166)/Math.max(1,sheet.rows.length)-rowLine))):13;
    let offset=0,continued=false;
    // Tall notes wrap naturally and continue in the NEXT TABLE ROW on a later page
    // rather than losing text or forcing a single record to occupy its own page.
