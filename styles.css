@@ -1133,7 +1133,7 @@
 }
 
 /* Landscape payroll sheet only — other printed contracts remain portrait. */
-@page payrollLandscape{size:A4 landscape;margin:12mm}
+@page payrollLandscape{size:A4 landscape;margin:8mm}
 .payroll-report-modal{width:min(1180px,96vw);max-width:1180px}
 .payroll-report-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:20px}
 .payroll-total-chip{padding:15px 20px;border:1px solid #bad4c8;border-inline-start:5px solid #216456;border-radius:15px;background:#edf6f1;color:#216456;min-width:0}
@@ -1145,4 +1145,28 @@
  .payroll-report-overlay,.payroll-report-modal,.payroll-report{page:payrollLandscape}
  .payroll-report-totals{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10mm}
  .payroll-total-chip{print-color-adjust:exact;-webkit-print-color-adjust:exact;break-inside:avoid}
+}
+
+/* Payroll due-month selector and full landscape print area. */
+.payroll-month-field{display:flex;align-items:center;gap:8px;font-weight:700;flex-wrap:wrap}
+.payroll-month-field input{border:1px solid #cedbd8;border-radius:9px;padding:8px 11px;background:var(--input-bg,#fff);color:#243b35;font:inherit}
+.payroll-report table{table-layout:fixed;width:100%}
+.payroll-report th:nth-child(1){width:5%}
+.payroll-report th:nth-child(2){width:30%}
+.payroll-report th:nth-child(3){width:26%}
+.payroll-report th:nth-child(4){width:18%}
+.payroll-report th:nth-child(5){width:21%}
+@media print{
+ .payroll-report-overlay,.payroll-report-modal,.payroll-report{width:100%!important;max-width:none!important;margin:0!important;padding:0!important}
+ .payroll-report header{margin:0 0 4mm;padding-bottom:3mm}
+ .payroll-report header h1{font-size:20pt}
+ .payroll-report header h2{font-size:14pt}
+ .payroll-report header p{font-size:10pt}
+ .payroll-report table{width:100%!important;font-size:11pt}
+ .payroll-report th{padding:9px 10px;font-size:11pt}
+ .payroll-report td{padding:var(--payroll-row-padding,8px) 10px;font-size:11pt;vertical-align:middle}
+ .payroll-report-totals{margin-top:4mm}
+ .payroll-total-chip{padding:9px 16px}
+ .payroll-total-chip strong{font-size:20pt}
+ .payroll-report footer{margin-top:5mm;font-size:10pt}
 }
