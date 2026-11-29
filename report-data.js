@@ -19,7 +19,16 @@
   for(const table of TABLES[type])if(!Array.isArray(records[table]))throw Error('مصدر البيانات ناقص: '+table);
   const fx=Number(opts.exchangeRate),view=opts.currency==='USD'?'USD':'IQD';
   if(!Number.isFinite(fx)||fx<=0)throw Error('سعر الصرف غير صالح. صححه من إعدادات الشركة قبل التصدير.');
-  const rows=k=>records[k]||[];
+  // Campaigns are the source of truth. Ignore orphaned dependent records,
+  // including old contract snapshots that lost their campaign link.
+  const activeCampaignIds=new Set((records.campaigns||[]).map(row=>row.id));
+  const rows=k=>{
+   const list=records[k]||[];
+   if(k==='campaign_sites'||k==='campaign_payments')return list.filter(row=>activeCampaignIds.has(row.campaign_id));
+   if(k==='customer_contracts')return list.filter(row=>row.campaign_id?
+    activeCampaignIds.has(row.campaign_id):!text(row.campaign_title_snapshot).trim());
+   return list;
+  };
   const byId={};for(const table of TABLES[type])byId[table]=new Map(rows(table).map(r=>[r.id,r]));
   const get=(table,id)=>byId[table]?.get(id);
   const name=(table,id)=>get(table,id)?.name||get(table,id)?.title||'';
