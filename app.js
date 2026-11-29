@@ -1742,7 +1742,12 @@ function payrollReportRows(employees){
 }
 function openPayrollReport(){
  if(!canAccess('employees','read'))return toast('ليس لديك صلاحية عرض تقرير الرواتب.',true);
- s.modal={kind:'payrollReport',activeOnly:false};render();
+ s.modal={kind:'payrollReport',activeOnly:false,dueMonth:today().slice(0,7)};render();
+}
+function payrollDueMonth(value){
+ const month=/^\d{4}-(0[1-9]|1[0-2])$/.test(String(value||''))?value:today().slice(0,7);
+ const names=['كانون الثاني','شباط','آذار','نيسان','أيار','حزيران','تموز','آب','أيلول','تشرين الأول','تشرين الثاني','كانون الأول'];
+ return {month,label:names[Number(month.slice(5,7))-1]+' '+month.slice(0,4)};
 }
 function payrollReportModel(){
  const rows=payrollReportRows((s.data.employees||[]).filter(emp=>!s.modal.activeOnly||emp.active));
@@ -1750,7 +1755,8 @@ function payrollReportModel(){
  const validRate=Number.isFinite(rate)&&rate>0;
  const totals=['IQD','USD'].map(currency=>({currency,amount:validRate?roundAmount(rows.reduce((n,r)=>n+convert(r.salary,r.currency,currency),0)):null,
   label:'إجمالي الرواتب '+(currency==='IQD'?'بالدينار العراقي: ':'بالدولار الأمريكي: ')})).map(t=>({...t,value:validRate?money(t.amount,t.currency):'سعر الصرف غير صالح'}));
- return {rows,totals,companyName:companyValue('company_name'),date:today()};
+ const due=payrollDueMonth(s.modal.dueMonth);
+ return {rows,totals,companyName:companyValue('company_name'),date:today(),dueMonth:due.month,monthLabel:due.label,title:'كشف الرواتب المستحقة — '+due.label};
 }
 async function downloadPayrollReport(button){
  if(!canAccess('employees','read')||s.downloadingPayrollReport)return;
@@ -1761,18 +1767,19 @@ async function downloadPayrollReport(button){
   const m=payrollReportModel(),section={name:'كشف الرواتب الشهرية',columns:[
    {key:'name',label:'اسم الموظف'},{key:'jobTitle',label:'المنصب'},{key:'hiredAt',label:'تاريخ المباشرة'},{key:'salaryText',label:'الراتب الشهري'}
   ],rows:m.rows.map(r=>({...r,salaryText:money(r.salary,r.currency)}))};
-  await writer.download({title:'كشف الرواتب الشهرية للموظفين',companyName:m.companyName,generatedAt:m.date,sheets:[section],payrollTotals:m.totals.map(t=>({label:t.label,value:t.value}))},'pdf');
+  await writer.download({title:m.title,companyName:m.companyName,generatedAt:m.date,filenameBase:'كشف-الرواتب-'+m.dueMonth,dueMonth:m.dueMonth,monthLabel:m.monthLabel,sheets:[section],payrollTotals:m.totals.map(t=>({label:t.label,value:t.value}))},'pdf');
   toast('تم تنزيل تقرير الرواتب PDF.');
  }catch(e){toast('تعذر تنزيل التقرير: '+(e.message||String(e)),true)}
  finally{s.downloadingPayrollReport=false;if(button)button.disabled=false}
 }
 function payrollReportHtml(){
  if(!canAccess('employees','read'))return '';
- const {rows,totals,companyName,date}=payrollReportModel();
+ const {rows,totals,companyName,date,dueMonth,monthLabel,title}=payrollReportModel();
+ const rowPadding=Math.max(3,Math.min(12,Math.floor((120-Math.min(rows.length,24)*4)/Math.max(rows.length,1))));
  return '<div class="overlay print-overlay payroll-report-overlay"><div class="modal print-modal payroll-report-modal" role="dialog" aria-modal="true">'+
  '<div class="modalhead noprint"><h2>معاينة تقرير الرواتب</h2><button class="close" type="button" data-action="close">'+uiIcon('x',18)+'</button></div>'+
- '<div class="toolbar noprint"><label><input type="checkbox" id="payrollReportActiveOnly" '+(s.modal.activeOnly?'checked':'')+'> الموظفون المتاحون للعمل فقط</label><button class="btn" type="button" data-action="print">'+uiIcon('printer',16)+' طباعة التقرير</button><button class="btn secondary" type="button" data-payroll-report-download>'+uiIcon('download',16)+' تنزيل PDF</button></div>'+
- '<article class="payroll-report" dir="rtl"><header><h2>'+E(companyName)+'</h2><h1>كشف الرواتب الشهرية للموظفين</h1><p>تاريخ إعداد التقرير: '+E(date)+' — عدد الموظفين: '+rows.length+'</p></header>'+
+ '<div class="toolbar noprint"><label class="payroll-month-field"><span>شهر استحقاق الرواتب</span><input type="month" id="payrollReportDueMonth" value="'+E(dueMonth)+'" required></label><label><input type="checkbox" id="payrollReportActiveOnly" '+(s.modal.activeOnly?'checked':'')+'> الموظفون المتاحون للعمل فقط</label><button class="btn" type="button" data-action="print">'+uiIcon('printer',16)+' طباعة التقرير</button><button class="btn secondary" type="button" data-payroll-report-download>'+uiIcon('download',16)+' تنزيل PDF</button></div>'+
+ '<article class="payroll-report" dir="rtl" style="--payroll-row-padding:'+rowPadding+'px"><header><h2>'+E(companyName)+'</h2><h1>'+E(title)+'</h1><p>شهر الاستحقاق: '+E(monthLabel)+' — تاريخ إعداد التقرير: '+E(date)+' — عدد الموظفين: '+rows.length+'</p></header>'+
  '<table><thead><tr><th>ت</th><th>اسم الموظف</th><th>المنصب</th><th>تاريخ المباشرة</th><th>الراتب الشهري</th></tr></thead><tbody>'+
  (rows.length?rows.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+E(r.name)+'</td><td>'+E(r.jobTitle)+'</td><td>'+E(r.hiredAt)+'</td><td>'+E(money(r.salary,r.currency))+'</td></tr>').join(''):'<tr><td colspan="5">لا توجد سجلات</td></tr>')+
  '</tbody></table><div class="payroll-report-totals">'+totals.map(t=>'<div class="payroll-total-chip '+(t.currency==='USD'?'usd':'iqd')+'"><small>'+E(t.label)+'</small><strong dir="auto">'+E(t.value)+'</strong></div>').join('')+'</div>'+
@@ -3749,6 +3756,7 @@ function bind(){
  document.querySelectorAll('[data-payroll-report]').forEach(x=>x.onclick=openPayrollReport);
  document.querySelectorAll('[data-payroll-report-download]').forEach(x=>x.onclick=()=>downloadPayrollReport(x));
  if($('#payrollReportActiveOnly'))$('#payrollReportActiveOnly').onchange=e=>{s.modal.activeOnly=e.target.checked;render()};
+ if($('#payrollReportDueMonth'))$('#payrollReportDueMonth').onchange=e=>{s.modal.dueMonth=payrollDueMonth(e.target.value).month;render()};
  document.querySelectorAll('[data-payroll-create]').forEach(x=>x.onclick=()=>openPayrollPayment(x.dataset.payrollCreate));
  document.querySelectorAll('[data-payroll-receipt]').forEach(x=>x.onclick=()=>downloadPayrollReceipt(x.dataset.payrollReceipt));
  document.querySelectorAll('[data-staff-new]').forEach(x=>x.onclick=()=>openStaffRoleEditor());
