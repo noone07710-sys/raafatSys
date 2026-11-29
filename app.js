@@ -1775,7 +1775,7 @@ async function downloadPayrollReport(button){
 function payrollReportHtml(){
  if(!canAccess('employees','read'))return '';
  const {rows,totals,companyName,date,dueMonth,monthLabel,title}=payrollReportModel();
- const rowPadding=Math.max(3,Math.min(12,Math.floor((120-Math.min(rows.length,24)*4)/Math.max(rows.length,1))));
+ const rowPadding=Math.max(4,Math.min(52,Math.floor((400-rows.length*24)/(2*Math.max(rows.length,1)))));
  return '<div class="overlay print-overlay payroll-report-overlay"><div class="modal print-modal payroll-report-modal" role="dialog" aria-modal="true">'+
  '<div class="modalhead noprint"><h2>معاينة تقرير الرواتب</h2><button class="close" type="button" data-action="close">'+uiIcon('x',18)+'</button></div>'+
  '<div class="toolbar noprint"><label class="payroll-month-field"><span>شهر استحقاق الرواتب</span><input type="month" id="payrollReportDueMonth" value="'+E(dueMonth)+'" required></label><label><input type="checkbox" id="payrollReportActiveOnly" '+(s.modal.activeOnly?'checked':'')+'> الموظفون المتاحون للعمل فقط</label><button class="btn" type="button" data-action="print">'+uiIcon('printer',16)+' طباعة التقرير</button><button class="btn secondary" type="button" data-payroll-report-download>'+uiIcon('download',16)+' تنزيل PDF</button></div>'+
