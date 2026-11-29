@@ -21,7 +21,7 @@ function fixture(role='admin'){
  const window={};
  const app=new Function('localStorage','document','crypto','createClient','window','FormData','File','setTimeout',
   source+'\nreturn {s,canAccess,adminRoleLabel,employeesOverview,employeePayrollPayments,'+
-  'openPayrollPayment,payrollPaymentHtml,savePayrollPayment,payrollReceiptPayload,payrollReceiptReadyHtml,'+
+  'openPayrollPayment,payrollPaymentHtml,savePayrollPayment,payrollReceiptPayload,payrollReceiptReadyHtml,openHRDelete,hrDeleteConfirmed,payrollReportRows,openPayrollReport,payrollReportHtml,fieldHtml,'+
   'expenseOverview,expenseInvoiceValidated,staffAdminView,openStaffRoleEditor,staffRoleEditorHtml,saveStaffRole,toAuthEmail,displayStaffLogin,render};'
  )({getItem:k=>memory[k]||null,setItem:(k,v)=>memory[k]=v},doc,
   {randomUUID:()=> 'generated-'+(++nextId)},()=>{},window,FakeFormData,FakeFile,()=>{});
@@ -45,7 +45,7 @@ test('salary is paid from employee view, not expense category and amount appears
  const formHtml=app.payrollPaymentHtml();
  assert.match(formHtml,/اسم الشخص الذي سلّم الراتب/);
  assert.match(formHtml,/راتب شهر/);
- assert.match(formHtml,/نصف A4/);
+ assert.doesNotMatch(formHtml,/A4|A5/);
  const form={values:{
   employee_id:'employee-1',salary_month:'2026-11',paid_at:'2026-11-15',
   amount:'400000',paid_by:'مدير الحسابات',notes:'راتب شهر تشرين الثاني'
@@ -116,7 +116,7 @@ test('superadmin creates internal @raafat accounts with independent read and edi
  assert.equal(app.displayStaffLogin('ahmed@raafat.example'),'ahmed@raafat');
  assert.equal(app.toAuthEmail('administrator@gmail.com'),'administrator@gmail.com');
 });
-test('half-A4 receipt is a real one-page A5 PDF with printable signature labels and payee',async()=>{
+test('full-page salary receipt has A4 dimensions without paper-size labels',async()=>{
  const text=[],size=[];
  const ctx={
   scale(){},translate(){},fillRect(){},beginPath(){},roundRect(){},fill(){},
@@ -143,7 +143,33 @@ test('half-A4 receipt is a real one-page A5 PDF with printable signature labels 
   amount:400000,currency:'IQD',paidBy:'مدير الحسابات',companyName:'شركة رأفت'
  });
  assert.equal(pdf.type,'application/pdf');
- assert.ok(Math.abs(size[0][0]-420.94)<.1&&Math.abs(size[0][1]-595.28)<.1);
+ assert.ok(text.every(line=>!/A4|A5/.test(line)));
+ assert.ok(Math.abs(size[0][0]-595.28)<.1&&Math.abs(size[0][1]-841.89)<.1);
  for(const value of ['وصل استلام راتب','أمل عبد','عاملة تنظيف','مدير الحسابات','توقيع الموظف المستلم','توقيع مسؤول الصرف','PR-0024'])
   assert.ok(text.some(line=>line.includes(value)),'receipt must contain '+value);
+});
+
+test('salary register contains hire dates and work status and deletion isolates selected employee and payment',async()=>{
+ const {app}=fixture(),{s}=app;
+ s.data.employees[0].hired_at='2025-01-01';
+ s.data.employees.push({id:'employee-2',name:'موظف آخر',hired_at:'2026-01-01',salary_amount:200,salary_currency:'USD',active:false});
+ s.data.payroll_payments=[{id:'p1',employee_id:'employee-1',amount:400000,currency:'IQD'},{id:'p2',employee_id:'employee-1',amount:100000,currency:'IQD'},{id:'p3',employee_id:'employee-2',amount:200,currency:'USD'}];
+ app.openPayrollReport();
+ assert.match(app.payrollReportHtml(),/2025-01-01/);
+ assert.match(app.payrollReportHtml(),/متاح للعمل/);
+ assert.match(app.payrollReportHtml(),/400,000/);
+ s.modal.activeOnly=true;
+ assert.doesNotMatch(app.payrollReportHtml(),/موظف آخر/);
+ app.openHRDelete('payroll','p1');
+ await app.hrDeleteConfirmed({values:{confirm:'حذف'}});
+ assert.equal(s.data.payroll_payments.length,2);
+ assert.equal(s.data.employees.length,2);
+ app.openHRDelete('employee','employee-1');
+ await app.hrDeleteConfirmed({values:{confirm:'حذف'}});
+ assert.equal(s.data.employees.length,1);
+ assert.equal(s.data.payroll_payments.length,1);
+ assert.equal(s.data.payroll_payments[0].id,'p3');
+ s.demo=false;s.staff={role:'custom_admin',active:true,permissions:['employees.read','payroll.read']};
+ app.openHRDelete('employee','employee-2');
+ assert.equal(s.modal,null);
 });
