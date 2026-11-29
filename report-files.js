@@ -184,6 +184,7 @@
  // in ONE real table on the first page. In particular, national IDs must never
  // be pushed onto a separate column panel that looks like a missing field.
  const COMPACT_WIDTHS={
+  'كشف الرواتب الشهرية':{name:330,jobTitle:300,hiredAt:190,salaryText:240},
   'العقارات والقطع حسب المالك':{
    ownerName:136,nationalId:153,phone:116,propertyName:132,
    dimensions:112,area:93,quantity:62,siteSummary:248
@@ -269,8 +270,8 @@
     canvas.toBlob(blob=>blob?blob.arrayBuffer().then(resolve,reject):
      reject(Error('تعذر رسم صفحة PDF')),'image/png')):
     await fetch(canvas.toDataURL('image/png')).then(r=>r.arrayBuffer());
-   const image=await doc.embedPng(bytes),p=doc.addPage([PAGE.width,PAGE.height]);
-   p.drawImage(image,{x:0,y:0,width:PAGE.width,height:PAGE.height});
+   const image=await doc.embedPng(bytes),size=report.payrollTotals?[841.89,595.28]:[PAGE.width,PAGE.height],p=doc.addPage(size);
+   p.drawImage(image,{x:0,y:0,width:size[0],height:size[1]});
    canvas=null;ctx=null;
   }
   function paintHeader(sheet,part,partCount,cols,widths){
@@ -360,10 +361,27 @@
     await startPage(sheet,partIndex+1,panels.length,columns,widths);
     if(!sheet.rows?.length){
      text('لا توجد بيانات محفوظة في هذا القسم.',PAGE.width-PAGE.margin-14,y+28,13,'#677c72');
+     y+=45;
     }else{
      for(let ri=0;ri<sheet.rows.length;ri++){
       await drawRow(sheet,sheet.rows[ri],ri,partIndex+1,panels.length,columns,widths);
      }
+    }
+    if(report.payrollTotals&&partIndex===panels.length-1){
+     if(y+145>PAGE.bottom)await startPage(sheet,partIndex+1,panels.length,columns,widths);
+     y+=18;
+     const gap=18,cardWidth=(W-gap)/2;
+     report.payrollTotals.forEach((total,i)=>{
+      const right=PAGE.width-PAGE.margin-i*(cardWidth+gap),left=right-cardWidth;
+      fill(left,y,cardWidth,79,i===0?'#edf6f1':'#edf3f8');
+      stroke(left,y,cardWidth,79,i===0?'#b1cfc2':'#b9cbdc');
+      fill(right-5,y,5,79,i===0?'#216456':'#365b7b');
+      text(total.label,right-19,y+25,12,'#4e6760',true);
+      text(total.value,right-19,y+57,23,i===0?'#216456':'#365b7b',true);
+     });
+     y+=115;
+     text('مسؤول الحسابات: __________________',PAGE.width-PAGE.margin-12,y,12,'#40534e');
+     text('المدير المفوض: __________________',PAGE.width/2-12,y,12,'#40534e');
     }
    }
   }
