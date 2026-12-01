@@ -226,23 +226,31 @@ function packageMonths(pkg){
  const rates=packageRates(pkg);
  return rates.length?rates.map(x=>Number(x.months)):[Number(pkg?.default_months||3)];
 }
-function quotePackageUSD(pkg,months,quantity=1,areaM2=0){
+// Retain exact native tariff amounts; convert directly to the requested currency.
+function packagePriceRound(value,currency){
+ return currency==='IQD'?Math.round(Number(value)):roundAmount(value);
+}
+function packageRateValue(rate,currency){
+ const native=rate?.input_amount!=null&&['IQD','USD'].includes(rate.input_currency);
+ return convert(native?rate.input_amount:rate.usd_price,native?rate.input_currency:'USD',currency);
+}
+function packagePriceInput(value,currency){
+ return value===''||value==null?'':String(packagePriceRound(value,currency));
+}
+function quotePackageRaw(pkg,months,quantity=1,areaM2=0,currency='USD'){
  if(!pkg)return null;
  const rate=packageRate(pkg,months);
- if(rate){
-  const unit=Number(rate.usd_price);
-  if(pkg.pricing_mode==='sqm_month'){
-   if(!(Number(areaM2)>0))return null;
-   return roundAmount(unit*Number(months)*Number(areaM2));
-  }
-  return roundAmount(unit*Math.max(1,Number(quantity)||1));
+ if(!rate&&(packageRates(pkg).length||Number(months)!==Number(pkg.default_months)))return null;
+ const unit=rate?packageRateValue(rate,currency):convert(pkg.price,pkg.currency||'USD',currency);
+ if(pkg.pricing_mode==='sqm_month'){
+  if(!(Number(areaM2)>0))return null;
+  return unit*Number(months)*Number(areaM2);
  }
- if(packageRates(pkg).length)return null; // no invented interpolation for official tiers
- if(Number(months)!==Number(pkg.default_months))return null;
- const base=convert(pkg.price,pkg.currency||'USD','USD');
- return pkg.pricing_mode==='sqm_month'?
-  (Number(areaM2)>0?roundAmount(base*Number(months)*Number(areaM2)):null):
-  roundAmount(base*Math.max(1,Number(quantity)||1));
+ return unit*Math.max(1,Number(quantity)||1);
+}
+function quotePackageUSD(pkg,months,quantity=1,areaM2=0){
+ const raw=quotePackageRaw(pkg,months,quantity,areaM2,'USD');
+ return raw===null?null:roundAmount(raw);
 }
 function rooftopSiteArea(site){
  const roof=lookup('properties',site?.rooftop_property_id);
@@ -279,10 +287,11 @@ function quoteCampaign(v,ids=[]){
  const pkg=lookup('packages',v.package_id);if(!pkg)return null;
  const count=Math.max(1,Number(v.quantity)||1,(ids||[]).length);
  const area=pkg.pricing_mode==='sqm_month'?campaignSiteArea(ids):0;
- const baseUsd=quotePackageUSD(pkg,Number(v.months),count,area);
- const faces=campaignFaces(v,pkg);
- const usd=baseUsd===null?null:roundAmount(baseUsd*(discountedByFaces(pkg,faces)?0.5:1));
- return usd===null?null:{usd,total:roundAmount(convert(usd,'USD',v.currency||'USD')),quantity:count,area,faces,baseUsd};
+ const currency=v.currency||'USD',months=Number(v.months);
+ const rawUsd=quotePackageRaw(pkg,months,count,area,'USD');
+ const faces=campaignFaces(v,pkg),factor=discountedByFaces(pkg,faces)?0.5:1;
+ if(rawUsd===null)return null;
+ return {usd:roundAmount(rawUsd*factor),total:packagePriceRound(quotePackageRaw(pkg,months,count,area,currency)*factor,currency),quantity:count,area,faces,baseUsd:roundAmount(rawUsd)};
 }
 function refreshCampaignQuote(){
  if(s.modal?.table!=='campaigns')return;
@@ -298,7 +307,7 @@ function packageRatesMarkup(pkg,currency=s.displayCurrency){
  const tiers=packageRates(pkg);
  const mode=pkg.pricing_mode==='sqm_month';
  return '<div class="rate-line">'+tiers.map(t=>
-  '<div class="rate-tile"><small>'+t.months+' '+(t.months===1?'شهر':'أشهر')+'</small><strong>'+E(money(roundAmount(convert(t.usd_price,'USD',currency)),currency))+'</strong><small>'+(mode?'للمتر² شهرياً':'للقطعة / كامل المدة')+'</small></div>'
+  '<div class="rate-tile"><small>'+t.months+' '+(t.months===1?'شهر':'أشهر')+'</small><strong>'+E(money(packagePriceRound(packageRateValue(t,currency),currency),currency))+'</strong><small>'+(mode?'للمتر² شهرياً':'للقطعة / كامل المدة')+'</small></div>'
  ).join('')+'</div>';
 }
 function packageCatalog(){
@@ -848,7 +857,7 @@ function reminderMessageDialog(){
 
 const EXPENSE_CATEGORY_LABELS={
  hospitality:'ضيافة ومشروبات',office:'قرطاسية ومكتبية',transport:'نقل ووقود',
- maintenance:'صيانة',supplies:'مستلزمات',utilities:'خدمات وفواتير',other:'مصروفات أخرى',
+ maintenance:'صيانة',supplies:'مستلزمات',utilities:'خدمات وفواتير',other:'أخرى',
  salaries:'رواتب وأجور الموظفين',
  rent_services:'إيجار المقر وفواتير الخدمات',
  hospitality_misc:'ضيافة ونثريات المكتب (أثاث، إلكترونيات، وغيرها)',
@@ -860,7 +869,7 @@ const EXPENSE_CATEGORY_LABELS={
 };
 const EXPENSE_CATEGORY_OPTIONS=[
  'rent_services','hospitality_misc','design_subscriptions',
- 'stationery','equipment_maintenance','local_transport','internet_telecom'
+ 'stationery','equipment_maintenance','local_transport','internet_telecom','other'
 ];
 const EXPENSE_DEPARTMENTS=[
  ['general','الإدارة العامة'],
@@ -869,7 +878,8 @@ const EXPENSE_DEPARTMENTS=[
  ['marketing','قسم التسويق وإدارة الحسابات'],
  ['development','قسم البرمجة وتطوير المواقع'],
  ['shared','الخدمات الإدارية والمشتركة'],
- ['cleaning','التنظيف']
+ ['cleaning','التنظيف'],
+ ['board_maintenance','قسم صيانة القطع']
 ];
 const EXPENSE_EMPLOYEES=[
  ['حسين علاء','المدير التنفيذي'],
@@ -2316,10 +2326,10 @@ function moneyHint(n,currency){
 function packageRatesEditor(){
  const pkg=s.modal?.data||{},mode=pkg.pricing_mode||'fixed_term',cur=pkg.currency||'USD';
  const months=mode==='sqm_month'?[1,3,6,12]:[3,6,12];
- return '<div class="full tier-editor"><h3>تعرفة الباقة حسب مدة الحجز</h3><p class="subtle">'+(mode==='sqm_month'?'السعر هنا للمتر المربع الواحد شهرياً؛ الناتج النهائي يضرب بالمساحة وعدد الأشهر.':'السعر هنا للقطعة الواحدة وللمدة كاملة، ولا يُقسم أو يُضرب بالأشهر.')+' جميع الأسعار تُحفظ مرجعياً بالدولار، ويمكن إدخالها بالعملة المختارة.</p><div class="formgrid">'+months.map(m=>{
+ return '<div class="full tier-editor"><h3>تعرفة الباقة حسب مدة الحجز</h3><p class="subtle">'+(mode==='sqm_month'?'السعر هنا للمتر المربع الواحد شهرياً؛ الناتج النهائي يضرب بالمساحة وعدد الأشهر.':'السعر هنا للقطعة الواحدة وللمدة كاملة، ولا يُقسم أو يُضرب بالأشهر.')+' يُحفظ السعر بالعملة التي أدخلته بها دون فقدان الدقة؛ التحويل للعملة الأخرى تقريبي.</p><div class="formgrid">'+months.map(m=>{
   const rate=packageRate(lookup('packages',pkg.id),m);
-  const original=s.modal.rateDraft?.[m]??(rate?roundAmount(convert(rate.usd_price,'USD',cur)):m===Number(pkg.default_months)?pkg.price:'');
-  return '<label class="field"><span>'+m+' '+(m===1?'شهر':'أشهر')+' — '+(mode==='sqm_month'?'لكل م² شهرياً':'للإعلان كامل المدة')+'</span><input type="number" min="0" step="0.01" data-package-rate-month="'+m+'" value="'+E(original)+'" placeholder="أدخل السعر"><small class="conversion-hint" data-rate-hint="'+m+'">'+E(moneyHint(original,cur))+'</small></label>';
+  const original=s.modal.rateDraft?.[m]??(rate?packagePriceRound(packageRateValue(rate,cur),cur):m===Number(pkg.default_months)?pkg.price:'');
+  return '<label class="field"><span>'+m+' '+(m===1?'شهر':'أشهر')+' — '+(mode==='sqm_month'?'لكل م² شهرياً':'للإعلان كامل المدة')+'</span><input type="number" min="0" step="'+(cur==='IQD'?'1':'0.01')+'" data-package-rate-month="'+m+'" value="'+E(packagePriceInput(original,cur))+'" placeholder="أدخل السعر"><small class="conversion-hint" data-rate-hint="'+m+'">'+E(moneyHint(original,cur))+'</small></label>';
  }).join('')+'</div></div>';
 }
 function packagePricingInfo(v){
@@ -2418,9 +2428,10 @@ function quoteCustomerContract(v){
  if(!pkg)return null;
  const months=Number(v.duration_months||pkg.default_months||3);
  const area=Number(v.rented_area_m2)>0?Number(v.rented_area_m2):0;
- const baseUsd=quotePackageUSD(pkg,months,1,area);
- const usd=baseUsd===null?null:roundAmount(baseUsd*(discountedByFaces(pkg,campaignFaces(v,pkg))?0.5:1));
- return usd===null?null:{usd,amount:roundAmount(convert(usd,'USD',v.currency||'USD')),area,months};
+ const currency=v.currency||'USD',rawUsd=quotePackageRaw(pkg,months,1,area,'USD');
+ if(rawUsd===null)return null;
+ const factor=discountedByFaces(pkg,campaignFaces(v,pkg))?0.5:1;
+ return {usd:roundAmount(rawUsd*factor),amount:packagePriceRound(quotePackageRaw(pkg,months,1,area,currency)*factor,currency),area,months};
 }
 function refreshCustomerContractQuote(){
  if(s.modal?.table!=='customer_contracts'||s.modal?.data?.id||s.modal?.data?.campaign_id)return;
@@ -2491,7 +2502,8 @@ function fieldHtml(f,v,all){
  }
  if(type==='select')return '<label class="field"><span>'+E(label)+'</span><select name="'+id+'" '+req+'>'+opts.map(x=>'<option value="'+x+'" '+(String(val)===String(x)?'selected':'')+'>'+E((k==='company_expenses'?EXPENSE_CATEGORY_LABELS[x]:null)||labels[x]||x)+'</option>').join('')+'</select></label>';
  let monetary=['price','rent_total','amount','paid_amount','initial_payment_amount'].includes(id);
- let extra=type==='number'?'min="0" step="'+(['months','default_months','quantity','grace_days'].includes(id)?'1':'0.01')+'"':type==='tel'?'inputmode="numeric" pattern="[0-9]{11}" maxlength="11"':id==='national_id'?'inputmode="numeric" pattern="[0-9]{12}" maxlength="12"':'';
+ if(k==='packages'&&id==='price')val=packagePriceInput(val,v.currency||'USD');
+ let extra=type==='number'?'min="0" step="'+((['months','default_months','quantity','grace_days'].includes(id)||(k==='packages'&&id==='price'&&v.currency==='IQD'))?'1':'0.01')+'"':type==='tel'?'inputmode="numeric" pattern="[0-9]{11}" maxlength="11"':id==='national_id'?'inputmode="numeric" pattern="[0-9]{12}" maxlength="12"':'';
  return '<label class="field"><span>'+E(label)+(required?' *':'')+'</span><input name="'+id+'" type="'+type+'" '+req+' '+extra+' value="'+E(val)+'">'+(monetary?'<small class="conversion-hint" data-money-hint="'+id+'">'+E(moneyHint(val,fieldCurrency(k,v)))+'</small>':'')+'</label>';
 }
 function selectedSiteCards(v){
@@ -3965,13 +3977,23 @@ function bind(){
   }
   if(k==='packages'){
    form.querySelectorAll('[data-package-rate-month]').forEach(input=>{
+    const month=Number(input.dataset.packageRateMonth);
+    input.step=next==='IQD'?'1':'0.01';
     if(input.value==='')return;
-    const changed=roundAmount(convert(input.value,previous,next));
+    const edit=s.modal.rateNativeDraft?.[month],stored=packageRate(v,month);
+    const raw=edit?convert(edit.amount,edit.currency,next):stored?packageRateValue(stored,next):convert(input.value,previous,next);
+    const changed=packagePriceRound(raw,next);
     input.value=String(changed);
-    s.modal.rateDraft[Number(input.dataset.packageRateMonth)]=String(changed);
-    const hint=form.querySelector('[data-rate-hint="'+input.dataset.packageRateMonth+'"]');
+    s.modal.rateDraft[month]=String(changed);
+    const hint=form.querySelector('[data-rate-hint="'+month+'"]');
     if(hint)hint.textContent=moneyHint(changed,next);
    });
+   const base=form.elements.namedItem('price'),month=Number(form.elements.namedItem('default_months')?.value||v.default_months);
+   if(base){
+    base.step=next==='IQD'?'1':'0.01';
+    if(s.modal.rateDraft[month]!==undefined)base.value=s.modal.rateDraft[month];
+    else if(base.value!=='')base.value=packagePriceInput(base.value,next);
+   }
   }
   captureForm(form);s.modal.data.currency=next;updateMoneyHints();
  };
@@ -4091,6 +4113,7 @@ function bind(){
  document.querySelectorAll('[data-package-rate-month]').forEach(input=>input.oninput=()=>{
   const month=Number(input.dataset.packageRateMonth);
   s.modal.rateDraft[month]=input.value;
+  s.modal.rateNativeDraft[month]={amount:input.value,currency:form.elements.namedItem('currency')?.value||v.currency||'USD'};
   s.modal.rateChanged.add(month);
   const hint=document.querySelector('[data-rate-hint="'+month+'"]');
   if(hint)hint.textContent=moneyHint(input.value,form.elements.namedItem('currency')?.value||v.currency||'USD');
@@ -4103,6 +4126,7 @@ function bind(){
  if(basePrice&&k==='packages')basePrice.oninput=()=>{
   const month=Number(form.elements.namedItem('default_months')?.value||v.default_months);
   s.modal.rateDraft[month]=basePrice.value;
+  s.modal.rateNativeDraft[month]={amount:basePrice.value,currency:form.elements.namedItem('currency')?.value||v.currency||'USD'};
   s.modal.rateChanged.add(month);
   const target=form.querySelector('[data-package-rate-month="'+month+'"]');
   if(target)target.value=basePrice.value;
@@ -4168,8 +4192,8 @@ function openForm(k,row){
  }
  const ids=k==='campaigns'?(data.siteIds||s.data.campaign_sites.filter(x=>x.campaign_id===data.id).map(x=>x.site_id)):[];
  const drafts={};
- if(k==='packages')packageRates(data).forEach(rate=>{drafts[rate.months]=roundAmount(convert(rate.usd_price,'USD',data.currency||'USD'));});
- s.modal={kind:'edit',table:k,data,siteIds:[...ids],roofs:k==='landlords'&&!data.id?[{}]:[],autoPrice:k==='campaigns'&&!data.id,rateDraft:drafts,rateChanged:new Set(),contractCustomerFilter:k==='customer_contracts'&&!data.id?(row?.customer_id||null):null,
+ if(k==='packages')packageRates(data).forEach(rate=>{drafts[rate.months]=packagePriceRound(packageRateValue(rate,data.currency||'USD'),data.currency||'USD');});
+ s.modal={kind:'edit',table:k,data,siteIds:[...ids],roofs:k==='landlords'&&!data.id?[{}]:[],autoPrice:k==='campaigns'&&!data.id,rateDraft:drafts,rateNativeDraft:{},rateChanged:new Set(),contractCustomerFilter:k==='customer_contracts'&&!data.id?(row?.customer_id||null):null,
  leasePlanMode:k==='leases'&&data.id?'manual':'auto',leaseDraft:k==='leases'&&data.id?s.data.lease_installments.filter(x=>x.lease_id===data.id&&!(Number(x.paid_amount)>0)).sort((a,b)=>a.due_date.localeCompare(b.due_date)).map(x=>({id:x.id,due_date:x.due_date,amount:x.amount})):[],contractSiteIds:k==='customer_contracts'&&data.id?(Array.isArray(data.campaign_sites_snapshot)?data.campaign_sites_snapshot.map(site=>site.id).filter(Boolean):[]):[]};
  if(k==='company_expenses'){
   s.modal.expenseItems=row?.id?expenseLineItems(row):[{description:'',category:'',department:'',quantity:1,unit_price:''}];
@@ -4596,6 +4620,15 @@ async function saveForm(form){
     }else normalized.amount=roundAmount(convert(v.amount,source,target));
    }
   }
+  if(k==='packages'){
+   const defaultMonth=Number(normalized.default_months);
+   if(m.rateDraft?.[defaultMonth]!==undefined&&String(m.rateDraft[defaultMonth]).trim()!=='')normalized.price=Number(m.rateDraft[defaultMonth]);
+   for(const month of m.rateChanged||[]){
+    const edit=m.rateNativeDraft?.[month]||{amount:m.rateDraft?.[month],currency:normalized.currency||'USD'};
+    const amount=Number(edit.amount);
+    if(String(edit.amount??'').trim()===''||!Number.isFinite(amount)||amount<0||amount>99999999999999||packagePriceRound(amount,edit.currency)!==amount)throw Error('تحقق من سعر الباقة لمدة '+month+' أشهر. الدينار دون كسور والدولار حتى منزلتين.');
+   }
+  }
   formValidate(k,normalized);
   const customLeasePlan=k==='leases'&&!v.id&&m.leasePlanMode==='manual'?
     validateManualLeasePlan(normalized,m.leaseDraft||[]):null;
@@ -4666,10 +4699,10 @@ async function saveForm(form){
   if(k==='packages'){
    m.data.id=saved.id;
    for(const month of m.rateChanged||[]){
-    const amount=Number(m.rateDraft?.[month]);
-    if(!Number.isFinite(amount)||amount<0)throw Error('تحقق من سعر الباقة لمدة '+month+' أشهر');
+    const edit=m.rateNativeDraft?.[month]||{amount:m.rateDraft?.[month],currency:v.currency||'USD'};
+    const amount=Number(edit.amount),currency=edit.currency;
     const current=packageRate(saved,month);
-    await persist('package_rates',{package_id:saved.id,months:Number(month),usd_price:roundAmount(convert(amount,v.currency||'USD','USD'))},current?.id);
+    await persist('package_rates',{package_id:saved.id,months:Number(month),input_amount:amount,input_currency:currency,usd_price:roundAmount(convert(amount,currency,'USD'))},current?.id);
    }
   }
   if(k==='landlords'){
