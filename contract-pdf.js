@@ -607,6 +607,15 @@
     {name:'المساحة م²',value:payload.area}
    ]);
    painter.field('القيمة الإجمالية المتفق عليها',amountInWords(payload.amount,payload.currency));
+   if(Array.isArray(payload.paymentRows)&&payload.paymentRows.length){
+    painter.section('جدول الدفعات المالية');
+    for(let i=0;i<payload.paymentRows.length;i+=2){
+     painter.fields(payload.paymentRows.slice(i,i+2).map(row=>({
+      name:row.label+(row.date?' — '+row.date:row.status?'':' — موعد غير محدد'),
+      value:row.status||amount(row.amount,payload.currency)
+     })));
+    }
+   }
    // Specifications belong to the agreed advertising scope on the contract
    // sheet, not to the legal clauses on page two.
    if(String(payload.specifications||'').trim())

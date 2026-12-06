@@ -3133,6 +3133,37 @@ async function generateLandlordContractPdf(id,mode='download',editablePayload=nu
  }
 }
 
+// Read actual campaign receipts and the scheduled outstanding payment without
+// changing any ledger or stored print override. Amounts follow the print currency.
+function customerContractPaymentRows(contract,payload){
+ const campaign=lookup('campaigns',contract.campaign_id);
+ if(!campaign)return [];
+ const currency=payload.currency||contract.currency||campaign.currency;
+ const fx=value=>{
+  const converted=convert(Number(value),campaign.currency||contract.currency,currency);
+  return currency==='IQD'?Math.round(converted):roundAmount(converted);
+ };
+ const payments=s.data.campaign_payments.filter(x=>x.campaign_id===campaign.id&&Number(x.amount)>0)
+  .slice().sort((a,b)=>String(a.paid_at||'').localeCompare(String(b.paid_at||''))||
+   String(a.created_at||'').localeCompare(String(b.created_at||'')));
+ const rows=payments.map((payment,index)=>({
+  label:index===0?'الدفعة المقدمة':'دفعة مسددة '+(index+1),
+  date:payment.paid_at||'',amount:fx(payment.amount)
+ }));
+ const paid=roundAmount(rows.reduce((sum,row)=>sum+row.amount,0));
+ const remaining=roundAmount(Math.max(0,Number(payload.amount||0)-paid));
+ if(remaining>0&&(rows.length||campaign.next_payment_due_date))
+  rows.push({label:'الدفعة المتبقية',date:campaign.next_payment_due_date||'',amount:remaining});
+ if(rows.length&&remaining===0)rows.push({label:'حالة التسديد',date:'',status:'مسدد بالكامل'});
+ return rows;
+}
+function customerPaymentRowsHtml(rows,currency){
+ if(!rows?.length)return '';
+ return '<div class="customer-print-fields">'+rows.map(row=>
+  '<div><small>'+E(row.label)+(row.date?' — '+E(row.date):row.status?'':' — موعد غير محدد')+
+  '</small><strong> '+E(row.status||money(row.amount,currency))+'</strong></div>'
+ ).join('')+'</div>';
+}
 function customerContractPdfPayload(v){
  if(!v?.id)throw Error('احفظ عقد الزبون أولاً حتى تنزّل ملف PDF الرسمي');
  const customer=lookup('customers',v.customer_id);
@@ -3165,6 +3196,7 @@ function customerContractPdfPayload(v){
   endDate:v.end_date,
   amount:Number(v.amount)||0,
   currency:v.currency||'USD',
+  paymentRows:customerContractPaymentRows(v,{amount:Number(v.amount)||0,currency:v.currency||'USD'}),
   specifications:v.package_specifications_snapshot||pkg?.specifications||'',
   sites:sites.map(x=>({code:x.code||'',name:x.name||'',address:x.address||'',governorate:x.governorate||''})),
   additionalLocations:details.locations,
@@ -3194,6 +3226,7 @@ async function generateCustomerContractPdf(id,mode='download',editablePayload=nu
  try{
   const payload=editablePayload||{...customerContractPdfPayload(contract),...(contract.print_overrides||{})};
   payload.number=numberedContract(contract.contract_number);
+  payload.paymentRows=customerContractPaymentRows(contract,payload);
   if(mode==='preview')await generator.preview(payload,win);
   else await generator.download(payload);
   toast(mode==='preview'?'تم إنشاء معاينة PDF باستخدام القالب الأصلي':'تم تنزيل عقد الزبون بالقالب الرسمي الأصلي');
@@ -3341,6 +3374,7 @@ function openCustomerPdfEditor(id,preferredMode='preview'){
  const printBase=JSON.parse(JSON.stringify(payload));
  if(contract.print_overrides&&typeof contract.print_overrides==='object')Object.assign(payload,contract.print_overrides);
  payload.number=numberedContract(contract.contract_number);
+ payload.paymentRows=customerContractPaymentRows(contract,payload);
  s.modal={kind:'customerPdfEditor',table:'customer_contracts',data:contract,
   printDraft:payload,printBase,preferredMode};
  render();
@@ -3386,6 +3420,7 @@ function customerPdfEditorHtml(){
    '<p class="customer-print-currency-note">عملة الطباعة: <strong>'+E(v.currency==='IQD'?'دينار عراقي (IQD)':'دولار أمريكي (USD)')+
    '</strong> • سعر الصرف المعتمد: 1$ = '+E(fmt(v.exchangeRate||s.settings?.usd_iqd||0))+
    ' د.ع. عند تغيير العملة تتحول قيمة العقد تلقائياً، وتكدر تعدّل المبلغ بعدها قبل الطباعة بدون تغيير بيانات العقد المحفوظ.</p>'+
+   (v.paymentRows?.length?'<h3>جدول الدفعات المالية</h3>'+customerPaymentRowsHtml(v.paymentRows,v.currency):'')+
   '</section>'+
   '<section class="customer-print-section"><h3>مواصفات الإعلان — الصفحة الأولى</h3>'+
     '<div class="customer-print-fields">'+field(CUSTOMER_PRINT_FIELDS[16])+'</div></section>'+
@@ -3448,6 +3483,7 @@ function captureCustomerPdfEditor(form){
    const converted=convert(payload.amount,previous.currency,payload.currency);
    payload.amount=payload.currency==='IQD'?Math.round(converted):roundAmount(converted);
   }
+  payload.paymentRows=customerContractPaymentRows(modal.data,payload);
   payload.exchangeRate=Number(s.settings?.usd_iqd)||previous.exchangeRate;
   // Update only legal clauses still matching the generated standard wording.
   // Custom edits to conditions always remain exactly as the user entered.
@@ -3526,7 +3562,7 @@ async function saveContractPdfDraft(form){
   return toast('راجع قيمة الإيجار والمقدم في نسخة العقد.',true);
  if(table==='customer_contracts'&&(!Number.isFinite(draft.amount)||draft.amount<0))
   return toast('راجع قيمة العقد في نسخة الطباعة.',true);
- const skip=new Set(['number','kind','exchangeRate','_autoCustomerClauses','_autoLandlordClauses']);
+ const skip=new Set(['number','kind','exchangeRate','_autoCustomerClauses','_autoLandlordClauses','paymentRows']);
  const overrides={};
  for(const [key,value] of Object.entries(draft)){
   if(skip.has(key))continue;
@@ -3645,7 +3681,7 @@ function customerContractPreview(v){
  const selectedLocations=sites.map(x=>(x.code||'')+' — '+(x.name||'')).join('، ');
  const siteCards=sites.map(x=>'<div class="contract-preview-board"><b>'+E((x.code||'')+' — '+(x.name||''))+'</b><small>'+E([x.governorate,x.address].filter(Boolean).join('، ')||'—')+'</small></div>').join('');
  const record=(label,value)=>'<div><small>'+E(label)+'</small><strong>'+E(value??'—')+'</strong></div>';
- return '<div class="overlay print-overlay"><div class="modal print-modal"><div class="modalhead noprint"><h2>معاينة عقد الزبون</h2><button class="close" data-action="close">'+uiIcon('x',19)+'</button></div><article class="contract printed-contract" dir="rtl"><div class="contract-head"><div class="contract-number-top">رقم العقد: '+E(numberedContract(v.contract_number))+'</div><h3>معاينة بيانات عقد حجز وتأجير مساحة إعلانية للزبون</h3><small>نوع العقد: '+E(labels[v.contract_type]||v.contract_type)+'</small></div><div class="summary">'+record('الطرف الأول','الشركة')+record('الطرف الثاني (الزبون)',customer?.name||v.customer_name_snapshot||'—')+record('هاتف الشركة','07766663304 - 07866663304')+record('رقم هاتف الزبون',customer?.phone||'—')+record('اسم الباقة',pkg?.name||v.package_name_snapshot||'—')+record('عدد القطع المتفق عليها',total||'غير مسجل')+record('عدد الأوجه',campaignFacesText(v,pkg))+record('عدد المواقع المحددة',sites.length)+record('نوع المساحة',labels[v.contract_type]||v.contract_type)+record('الطول والعرض',dimension)+record('مدة العقد',v.duration_months+' شهر')+record('المساحة م²',v.package_area_snapshot?fmt(v.package_area_snapshot):(pkg?.area_m2?fmt(pkg.area_m2):'—'))+record('المواقع الإعلانية',selectedLocations||site?.name||v.site_name_snapshot||'لم يتم تحديد الموقع')+record('مواقع إضافية مسجلة',locations||'—')+record('الحملة',campaign?.title||'لا توجد حملة مرتبطة')+record('تاريخ البداية',v.start_date)+record('تاريخ النهاية',v.end_date)+record('القيمة المتفق عليها',money(v.amount,v.currency))+record('المدير المفوض',v.company_representative||'—')+record('ممثل الزبون',v.customer_representative||'—')+'</div><h3>القطع والمواقع الإعلانية المشمولة بالعقد</h3><div class="contract-preview-sites">'+(siteCards||'<p>لا توجد قطع محددة بالرموز، راجع معلومات الموقع الإضافية.</p>')+'</div><h3>مواصفات المساحة الإعلانية</h3><p class="legal-text">'+E(specs)+'</p><h3>ملاحظات الحملة المسجلة</h3><p class="legal-text">'+E(notes||'—')+'</p><h3>الشروط والتواقيع — الصفحة الثانية</h3><p class="legal-text">تُطبع الشروط والتواقيع في صفحة مستقلة بعد العقد. يمكن تعديل نصوص الشروط وبيانات الطرفين قبل إصدار ملف PDF.</p><p class="print-note">تُراجع هذه المسودة مع الإدارة القانونية قبل اعتمادها كصيغة تعاقد نهائية.</p></article><div class="lease-preview-actions noprint"><button type="button" class="btn" data-customer-pdf="'+E(v.id)+'" data-pdf-mode="preview">'+uiIcon('printer',16)+' مراجعة البنود وتجهيز PDF</button><button type="button" class="btn secondary" data-edit="customer_contracts:'+E(v.id)+'">'+uiIcon('pencil',16)+' تعديل بيانات العقد</button>'+customerContractPaymentAction(v)+'<button class="btn secondary" data-action="close">إغلاق</button></div><p class="subtle contract-pdf-source-note noprint">المحتوى للمراجعة فقط؛ ملف PDF النهائي يستخدم قالب الشركة الأصلي في صفحتين مستقلتين، وأي تعديل قبل الطباعة لا يغيّر السجل المحفوظ.</p></div></div>';
+ return '<div class="overlay print-overlay"><div class="modal print-modal"><div class="modalhead noprint"><h2>معاينة عقد الزبون</h2><button class="close" data-action="close">'+uiIcon('x',19)+'</button></div><article class="contract printed-contract" dir="rtl"><div class="contract-head"><div class="contract-number-top">رقم العقد: '+E(numberedContract(v.contract_number))+'</div><h3>معاينة بيانات عقد حجز وتأجير مساحة إعلانية للزبون</h3><small>نوع العقد: '+E(labels[v.contract_type]||v.contract_type)+'</small></div><div class="summary">'+record('الطرف الأول','الشركة')+record('الطرف الثاني (الزبون)',customer?.name||v.customer_name_snapshot||'—')+record('هاتف الشركة','07766663304 - 07866663304')+record('رقم هاتف الزبون',customer?.phone||'—')+record('اسم الباقة',pkg?.name||v.package_name_snapshot||'—')+record('عدد القطع المتفق عليها',total||'غير مسجل')+record('عدد الأوجه',campaignFacesText(v,pkg))+record('عدد المواقع المحددة',sites.length)+record('نوع المساحة',labels[v.contract_type]||v.contract_type)+record('الطول والعرض',dimension)+record('مدة العقد',v.duration_months+' شهر')+record('المساحة م²',v.package_area_snapshot?fmt(v.package_area_snapshot):(pkg?.area_m2?fmt(pkg.area_m2):'—'))+record('المواقع الإعلانية',selectedLocations||site?.name||v.site_name_snapshot||'لم يتم تحديد الموقع')+record('مواقع إضافية مسجلة',locations||'—')+record('الحملة',campaign?.title||'لا توجد حملة مرتبطة')+record('تاريخ البداية',v.start_date)+record('تاريخ النهاية',v.end_date)+record('القيمة المتفق عليها',money(v.amount,v.currency))+record('المدير المفوض',v.company_representative||'—')+record('ممثل الزبون',v.customer_representative||'—')+'</div>'+(customerContractPaymentRows(v,{amount:v.amount,currency:v.currency}).length?'<h3>جدول الدفعات المالية</h3>'+customerPaymentRowsHtml(customerContractPaymentRows(v,{amount:v.amount,currency:v.currency}),v.currency):'')+'<h3>القطع والمواقع الإعلانية المشمولة بالعقد</h3><div class="contract-preview-sites">'+(siteCards||'<p>لا توجد قطع محددة بالرموز، راجع معلومات الموقع الإضافية.</p>')+'</div><h3>مواصفات المساحة الإعلانية</h3><p class="legal-text">'+E(specs)+'</p><h3>ملاحظات الحملة المسجلة</h3><p class="legal-text">'+E(notes||'—')+'</p><h3>الشروط والتواقيع — الصفحة الثانية</h3><p class="legal-text">تُطبع الشروط والتواقيع في صفحة مستقلة بعد العقد. يمكن تعديل نصوص الشروط وبيانات الطرفين قبل إصدار ملف PDF.</p><p class="print-note">تُراجع هذه المسودة مع الإدارة القانونية قبل اعتمادها كصيغة تعاقد نهائية.</p></article><div class="lease-preview-actions noprint"><button type="button" class="btn" data-customer-pdf="'+E(v.id)+'" data-pdf-mode="preview">'+uiIcon('printer',16)+' مراجعة البنود وتجهيز PDF</button><button type="button" class="btn secondary" data-edit="customer_contracts:'+E(v.id)+'">'+uiIcon('pencil',16)+' تعديل بيانات العقد</button>'+customerContractPaymentAction(v)+'<button class="btn secondary" data-action="close">إغلاق</button></div><p class="subtle contract-pdf-source-note noprint">المحتوى للمراجعة فقط؛ ملف PDF النهائي يستخدم قالب الشركة الأصلي في صفحتين مستقلتين، وأي تعديل قبل الطباعة لا يغيّر السجل المحفوظ.</p></div></div>';
 }
 
 function previewHtml(v){
