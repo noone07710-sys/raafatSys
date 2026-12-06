@@ -131,14 +131,14 @@ test('payment dashboard styles preserve responsive cards and no extra ad-hoc pay
  assert.match(css,/@media\(max-width:650px\)\{/);
 });
 
-test('print statement scopes to selected or filtered campaigns and preserves native currency totals',()=>{
+test('print statement scopes to selected or filtered campaigns and converts all amounts to IQD',()=>{
  const {app}=setup(),{s}=app;
  s.search='شركة الرافدين';
+ s.settings.usd_iqd=1500;s.displayCurrency='USD';
  assert.deepEqual(app.visibleCampaignPaymentRows().map(r=>r.id),['campaign-a','campaign-c']);
  const m=app.campaignPaymentReportModel(['campaign-a','campaign-b']);
  assert.deepEqual(m.totals,[
-  {currency:'IQD',price:300000,received:150000,remaining:150000},
-  {currency:'USD',price:1000,received:400,remaining:600}
+  {currency:'IQD',price:1800000,received:750000,remaining:1050000}
  ]);
  assert.equal(m.rows[0].payments[0].date,'2026-11-14');
  app.openCampaignPaymentReport('campaign-a');
@@ -146,7 +146,11 @@ test('print statement scopes to selected or filtered campaigns and preserves nat
  const html=app.modalHtml();
  assert.match(html,/طباعة الكشف/);
  assert.match(html,/تنزيل PDF/);
- assert.match(html,/600 \$/);
+ assert.match(html,/900,000 د\.ع/);
+ assert.doesNotMatch(html,/\$|إجمالي الدولار الأمريكي/);
+ assert.equal(m.rows[0].payments[0].amount,300000);
+ assert.equal(s.data.campaigns[0].currency,'USD');
+ assert.equal(s.data.campaigns[0].price,1000);
  assert.doesNotMatch(html,/إعلانات الخريف/);
  app.openCampaignPaymentReport('');
  assert.deepEqual(s.modal.campaignIds,['campaign-a','campaign-c']);

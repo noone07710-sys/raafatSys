@@ -1121,28 +1121,31 @@ function campaignPaymentOverview(){
 
 
 
-// Statements use original currencies; separate totals prevent mixing IQD and USD.
+// Printed statements always use IQD, without changing the original ledger.
 function campaignPaymentReportModel(campaignIds){
  const ids=new Set(campaignIds||[]);
- const rows=s.data.campaigns.filter(cam=>ids.has(cam.id)).map(cam=>{
+ const selected=s.data.campaigns.filter(cam=>ids.has(cam.id));
+ const rate=Number(s.settings.usd_iqd);
+ if(selected.some(cam=>cam.currency==='USD')&&(!Number.isFinite(rate)||rate<=0))
+  throw Error('سعر الصرف غير صالح. راجع إعدادات العملة قبل طباعة الكشف.');
+ const rows=selected.map(cam=>{
+  const iqd=n=>Math.round(convert(Number(n)||0,cam.currency,'IQD'));
   const customer=lookup('customers',cam.customer_id);
   const payments=s.data.campaign_payments.filter(p=>p.campaign_id===cam.id).slice()
    .sort((a,b)=>String(a.paid_at||'').localeCompare(String(b.paid_at||''))||String(a.created_at||'').localeCompare(String(b.created_at||'')));
   return {id:cam.id,title:cam.title||'—',customer:customer?.name||'—',phone:customer?.phone||'—',
-   currency:cam.currency,price:roundAmount(cam.price||0),received:roundAmount(campaignPaid(cam.id)),
-   remaining:campaignBalance(cam),due:cam.next_payment_due_date||'—',
-   payments:payments.map(p=>({receipt:receiptNumber(p),date:p.paid_at||'—',amount:roundAmount(p.amount||0),notes:p.notes||'—'}))};
+   currency:'IQD',price:iqd(cam.price),received:iqd(campaignPaid(cam.id)),
+   remaining:Math.max(0,iqd(cam.price)-iqd(campaignPaid(cam.id))),due:cam.next_payment_due_date||'—',
+   payments:payments.map(p=>({receipt:receiptNumber(p),date:p.paid_at||'—',amount:iqd(p.amount),notes:p.notes||'—'}))};
  });
- const totals=['IQD','USD'].map(currency=>{
-  const own=rows.filter(row=>row.currency===currency);
-  return {currency,...Object.fromEntries(['price','received','remaining'].map(key=>[key,roundAmount(own.reduce((sum,row)=>sum+row[key],0))]))};
- });
+ const totals=[{currency:'IQD',...Object.fromEntries(['price','received','remaining'].map(key=>[key,rows.reduce((sum,row)=>sum+row[key],0)]))}];
  return {rows,totals,date:today(),companyName:companyValue('company_name'),title:'كشف حساب دفعات الزبائن'};
 }
 function openCampaignPaymentReport(id){
  if(!canAccess('campaign_payments','read'))return toast('ليس لديك صلاحية عرض دفعات الحملات.',true);
  const ids=id?[id]:visibleCampaignPaymentRows().map(row=>row.id);
  if(!ids.length)return toast('لا توجد حملات للطباعة.',true);
+ try{campaignPaymentReportModel(ids)}catch(e){return toast(e.message,true)}
  s.modal={kind:'campaignPaymentReport',campaignIds:ids};render();
 }
 function campaignPaymentReportHtml(){
@@ -1159,7 +1162,7 @@ function campaignPaymentReportHtml(){
   '<div class="toolbar noprint"><button class="btn" type="button" data-action="print">'+uiIcon('printer',16)+' طباعة الكشف</button><button class="btn secondary" type="button" data-campaign-payment-report-download>'+uiIcon('download',16)+' تنزيل PDF</button></div>'+
   '<article class="campaign-statement" dir="rtl"><header><h2>'+E(m.companyName)+'</h2><h1>'+E(m.title)+'</h1><p>تاريخ الكشف: '+E(m.date)+' — عدد الحملات: '+m.rows.length+'</p></header>'+
   table(headings,summary||'<tr><td colspan="6">لا توجد حملات</td></tr>')+
-  '<div class="campaign-statement-totals">'+m.totals.map(t=>'<div><h3>'+E(t.currency==='IQD'?'إجمالي الدينار العراقي':'إجمالي الدولار الأمريكي')+'</h3>'+[['الإجمالي',t.price],['الواصل',t.received],['المتبقي',t.remaining]].map(([label,n])=>'<p><span>'+E(label)+'</span><strong>'+E(money(n,t.currency))+'</strong></p>').join('')+'</div>').join('')+'</div>'+
+  '<div class="campaign-statement-totals">'+m.totals.map(t=>'<div><h3>'+E('الإجماليات بالدينار العراقي')+'</h3>'+[['الإجمالي',t.price],['الواصل',t.received],['المتبقي',t.remaining]].map(([label,n])=>'<p><span>'+E(label)+'</span><strong>'+E(money(n,t.currency))+'</strong></p>').join('')+'</div>').join('')+'</div>'+
   '<h2>سجل الدفعات المستلمة</h2>'+details+'<footer>مسؤول الحسابات: __________________ &nbsp; المدير المفوض: __________________</footer></article></div></div>';
 }
 async function downloadCampaignPaymentReport(button){
@@ -1171,11 +1174,11 @@ async function downloadCampaignPaymentReport(button){
   const m=campaignPaymentReportModel(s.modal.campaignIds);
   const cols=entries=>entries.map(([key,label])=>({key,label}));
   const summaries=m.rows.map(r=>({customer:r.customer,title:r.title,price:money(r.price,r.currency),received:money(r.received,r.currency),remaining:money(r.remaining,r.currency),due:r.remaining>0?r.due:'—'}));
-  const totals=m.totals.map(t=>({currency:t.currency,price:money(t.price,t.currency),received:money(t.received,t.currency),remaining:money(t.remaining,t.currency)}));
+  const totals=m.totals.map(t=>({currency:'دينار عراقي',price:money(t.price,t.currency),received:money(t.received,t.currency),remaining:money(t.remaining,t.currency)}));
   const details=m.rows.flatMap(r=>r.payments.length?r.payments.map(p=>({...p,customer:r.customer,title:r.title,amount:money(p.amount,r.currency)})):[{customer:r.customer,title:r.title,receipt:'—',date:'—',amount:'—',notes:'لا توجد دفعات مسجلة'}]);
   await writer.download({title:m.title,companyName:m.companyName,generatedAt:m.date,filenameBase:'كشف-دفعات-الزبائن-'+m.date,sheets:[
    {name:'ملخص حسابات الحملات',columns:cols([['customer','الزبون'],['title','الحملة'],['price','الإجمالي'],['received','الواصل'],['remaining','المتبقي'],['due','الاستحقاق القادم']]),rows:summaries},
-   {name:'الإجماليات حسب العملة الأصلية',columns:cols([['currency','العملة'],['price','الإجمالي'],['received','الواصل'],['remaining','المتبقي']]),rows:totals},
+   {name:'الإجماليات بالدينار العراقي',columns:cols([['currency','العملة'],['price','الإجمالي'],['received','الواصل'],['remaining','المتبقي']]),rows:totals},
    {name:'سجل الدفعات المستلمة',columns:cols([['customer','الزبون'],['title','الحملة'],['receipt','رقم الوصل'],['date','تاريخ الاستلام'],['amount','المبلغ الواصل'],['notes','الملاحظات']]),rows:details}
   ]},'pdf');
   toast('تم تنزيل كشف الدفعات PDF.');

@@ -1200,3 +1200,7 @@
  .campaign-statement-detail h3{break-after:avoid}
  .campaign-statement-totals{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+/* Single currency statement: the totals card fills the available width. */
+.campaign-statement-totals{grid-template-columns:1fr}
+@media print{.campaign-statement-totals{grid-template-columns:1fr}}
