@@ -20,7 +20,7 @@ function setup(){
  class MockFile{}
  let serial=1;
  const app=new Function('localStorage','document','crypto','createClient','window','FormData','File','setTimeout',source+
-  '\nreturn {s,render,listing,openForm,modalHtml,saveForm,formValidate,campaignPaymentOverview,campaignPaid,campaignBalance,seededDemoPackages,seededDemoRates};'
+  '\nreturn {s,render,listing,openForm,modalHtml,saveForm,formValidate,campaignPaymentOverview,campaignPaid,campaignBalance,visibleCampaignPaymentRows,campaignPaymentReportModel,openCampaignPaymentReport,seededDemoPackages,seededDemoRates};'
  )({getItem:()=>null,setItem:()=>{}},doc,{randomUUID:()=>`id-${serial++}`},()=>{},{},MockFormData,MockFile,()=>{});
  const {s}=app;
  s.demo=true;s.staff={role:'admin'};
@@ -129,4 +129,25 @@ test('payment dashboard styles preserve responsive cards and no extra ad-hoc pay
  assert.match(css,/\.campaign-payment-metrics\{display:grid/);
  assert.match(css,/\.campaign-payment-history\[open\]/);
  assert.match(css,/@media\(max-width:650px\)\{/);
+});
+
+test('print statement scopes to selected or filtered campaigns and preserves native currency totals',()=>{
+ const {app}=setup(),{s}=app;
+ s.search='شركة الرافدين';
+ assert.deepEqual(app.visibleCampaignPaymentRows().map(r=>r.id),['campaign-a','campaign-c']);
+ const m=app.campaignPaymentReportModel(['campaign-a','campaign-b']);
+ assert.deepEqual(m.totals,[
+  {currency:'IQD',price:300000,received:150000,remaining:150000},
+  {currency:'USD',price:1000,received:400,remaining:600}
+ ]);
+ assert.equal(m.rows[0].payments[0].date,'2026-11-14');
+ app.openCampaignPaymentReport('campaign-a');
+ assert.deepEqual(s.modal.campaignIds,['campaign-a']);
+ const html=app.modalHtml();
+ assert.match(html,/طباعة الكشف/);
+ assert.match(html,/تنزيل PDF/);
+ assert.match(html,/600 \$/);
+ assert.doesNotMatch(html,/إعلانات الخريف/);
+ app.openCampaignPaymentReport('');
+ assert.deepEqual(s.modal.campaignIds,['campaign-a','campaign-c']);
 });

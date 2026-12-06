@@ -1170,3 +1170,33 @@
  .payroll-total-chip strong{font-size:20pt}
  .payroll-report footer{margin-top:5mm;font-size:10pt}
 }
+
+/* Customer payment statements: print the report, not the dashboard. */
+.campaign-statement-modal{width:min(1120px,96vw);max-width:1120px}
+.campaign-statement{background:#fff;color:#223632;border:1px solid #d3e2dc;border-radius:10px;padding:22px;overflow-wrap:anywhere}
+.campaign-statement header{text-align:center;border-bottom:2px solid #216456;padding-bottom:12px;margin-bottom:16px}
+.campaign-statement header h2{color:#216456;font-size:16px;margin-bottom:5px}
+.campaign-statement header h1{font-size:22px;margin-bottom:5px}
+.campaign-statement header p,.campaign-statement-detail p{font-size:12px;color:#50645d;margin:0 0 8px}
+.campaign-statement table{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;color:#223632}
+.campaign-statement th,.campaign-statement td{border:1px solid #d5e3dd;padding:8px 5px;text-align:right}
+.campaign-statement th{background:#216456;color:#fff}
+.campaign-statement tbody tr:nth-child(even){background:#f1f6f4}
+.campaign-statement-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0 22px}
+.campaign-statement-totals>div{border:1px solid #c6ddd2;background:#edf6f1;border-radius:10px;padding:12px}
+.campaign-statement-totals h3{font-size:14px;color:#216456;margin-bottom:8px}
+.campaign-statement-totals p{display:flex;justify-content:space-between;gap:8px;margin:4px 0;font-size:12px}
+.campaign-statement-detail{margin:16px 0}
+.campaign-statement-detail h3{font-size:14px;margin-bottom:5px;color:#216456}
+.campaign-statement footer{font-size:12px;margin-top:24px}
+@media(max-width:650px){.campaign-statement{padding:8px}.campaign-statement th,.campaign-statement td{padding:5px 3px;font-size:10px}.campaign-statement-totals{grid-template-columns:1fr}.campaign-payments-toolbar{flex-wrap:wrap}}
+@page campaignStatement{size:A4 landscape;margin:10mm}
+@media print{
+ .campaign-statement-overlay,.campaign-statement-modal,.campaign-statement{page:campaignStatement}
+ .campaign-statement{border:0!important;padding:0!important;color:#111!important;width:100%!important}
+ .campaign-statement table{font-size:11pt}
+ .campaign-statement thead{display:table-header-group}
+ .campaign-statement tr,.campaign-statement-totals,.campaign-statement footer{break-inside:avoid}
+ .campaign-statement-detail h3{break-after:avoid}
+ .campaign-statement-totals{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

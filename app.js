@@ -1050,15 +1050,19 @@ function showVal(k,row,f){
  if(['price','rent_total','amount','paid_amount'].includes(f))return displayMoney(v,originalCurrency(k,row));
  return E(v);
 }
-function campaignPaymentOverview(){
+function visibleCampaignPaymentRows(){
  const q=s.search.trim().toLocaleLowerCase();
  const focused=lookup('campaigns',s.campaignPaymentFocusId);
- const accountingRows=focused?[focused]:s.data.campaigns;
- const rows=s.data.campaigns.filter(cam=>
+ return s.data.campaigns.filter(cam=>
   (!focused||cam.id===focused.id)&&(!q||[cam.title,cam.notes,cam.locations,
     nameOf('customers',cam.customer_id),nameOf('packages',cam.package_id),
     ...linkedSites(cam.id).flatMap(site=>[site.code,site.name])
   ].some(value=>String(value||'').toLocaleLowerCase().includes(q))));
+}
+function campaignPaymentOverview(){
+ const focused=lookup('campaigns',s.campaignPaymentFocusId);
+ const accountingRows=focused?[focused]:s.data.campaigns;
+ const rows=visibleCampaignPaymentRows();
  const total=accountingRows.reduce((sum,cam)=>sum+convert(Number(cam.price||0),cam.currency,s.displayCurrency),0);
  const received=accountingRows.reduce((sum,cam)=>sum+convert(campaignPaid(cam.id),cam.currency,s.displayCurrency),0);
  const remaining=accountingRows.reduce((sum,cam)=>sum+convert(campaignBalance(cam),cam.currency,s.displayCurrency),0);
@@ -1096,6 +1100,7 @@ function campaignPaymentOverview(){
    '<div class="campaign-payment-actions">'+
    '<button type="button" class="btn" data-new-linked="campaign_payments|campaign_id|'+E(cam.id)+'"'+(allPaid?' disabled title="الحملة مسددة بالكامل"':'')+'>'+
    (allPaid?uiIcon('check',16)+' تم تسديد الحملة':uiIcon('plus',16)+' تسجيل دفعة جديدة')+'</button>'+
+   '<button type="button" class="btn secondary" data-campaign-payment-report="'+E(cam.id)+'">'+uiIcon('printer',16)+' طباعة كشف الدفعات</button>'+
    '<details class="campaign-payment-history"><summary>سجل الدفعات السابقة ('+payments.length+')</summary>'+
    '<div class="campaign-payment-history-list">'+history+'</div></details>'+
    '</div></article>';
@@ -1105,7 +1110,8 @@ function campaignPaymentOverview(){
   (focused?'<div class="campaign-payments-focus"><div><strong>دفعات الحملة: '+E(focused.title)+'</strong><small>تظهر دفعات الحملة المرتبطة بالعقد المحدد فقط.</small></div><button type="button" class="btn secondary mini" data-clear-campaign-payment-focus>عرض جميع الحملات</button></div>':'')+
   '<div class="campaign-payments-summary-grid">'+summary+'</div>'+
   '<div class="campaign-payments-toolbar"><input class="search" id="search" type="search" placeholder="ابحث باسم الحملة أو الزبون أو الباقة..." value="'+E(s.search)+'">'+
-  '<span class="campaign-payments-count">الحملات الظاهرة: '+rows.length+' من '+s.data.campaigns.length+'</span></div>'+
+  '<span class="campaign-payments-count">الحملات الظاهرة: '+rows.length+' من '+s.data.campaigns.length+'</span>'+
+  '<button type="button" class="btn secondary" data-campaign-payment-report=""'+(rows.length?'':' disabled')+'>'+uiIcon('printer',16)+' طباعة كشف الحملات الظاهرة</button></div>'+
   '<div class="campaign-payment-list">'+(cards||'<div class="box empty campaign-payment-empty">'+
   (s.data.campaigns.length?'لا توجد حملات مطابقة للبحث.':'ماكو حملات مسجّلة بعد. من قسم المشاريع والحملات تگدر تنشئ أول حملة، وبعدها تظهر دفعاتها هنا.')+
   '</div>')+'</div>'+
@@ -1114,6 +1120,68 @@ function campaignPaymentOverview(){
 }
 
 
+
+// Statements use original currencies; separate totals prevent mixing IQD and USD.
+function campaignPaymentReportModel(campaignIds){
+ const ids=new Set(campaignIds||[]);
+ const rows=s.data.campaigns.filter(cam=>ids.has(cam.id)).map(cam=>{
+  const customer=lookup('customers',cam.customer_id);
+  const payments=s.data.campaign_payments.filter(p=>p.campaign_id===cam.id).slice()
+   .sort((a,b)=>String(a.paid_at||'').localeCompare(String(b.paid_at||''))||String(a.created_at||'').localeCompare(String(b.created_at||'')));
+  return {id:cam.id,title:cam.title||'—',customer:customer?.name||'—',phone:customer?.phone||'—',
+   currency:cam.currency,price:roundAmount(cam.price||0),received:roundAmount(campaignPaid(cam.id)),
+   remaining:campaignBalance(cam),due:cam.next_payment_due_date||'—',
+   payments:payments.map(p=>({receipt:receiptNumber(p),date:p.paid_at||'—',amount:roundAmount(p.amount||0),notes:p.notes||'—'}))};
+ });
+ const totals=['IQD','USD'].map(currency=>{
+  const own=rows.filter(row=>row.currency===currency);
+  return {currency,...Object.fromEntries(['price','received','remaining'].map(key=>[key,roundAmount(own.reduce((sum,row)=>sum+row[key],0))]))};
+ });
+ return {rows,totals,date:today(),companyName:companyValue('company_name'),title:'كشف حساب دفعات الزبائن'};
+}
+function openCampaignPaymentReport(id){
+ if(!canAccess('campaign_payments','read'))return toast('ليس لديك صلاحية عرض دفعات الحملات.',true);
+ const ids=id?[id]:visibleCampaignPaymentRows().map(row=>row.id);
+ if(!ids.length)return toast('لا توجد حملات للطباعة.',true);
+ s.modal={kind:'campaignPaymentReport',campaignIds:ids};render();
+}
+function campaignPaymentReportHtml(){
+ if(!canAccess('campaign_payments','read'))return '';
+ const m=campaignPaymentReportModel(s.modal.campaignIds);
+ const cell=v=>'<td>'+E(v)+'</td>';
+ const headings=['الزبون','الحملة','الإجمالي','الواصل','المتبقي','موعد الدفعة القادمة'];
+ const table=(cols,body)=>'<table><thead><tr>'+cols.map(v=>'<th>'+E(v)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table>';
+ const summary=m.rows.map(r=>'<tr>'+[r.customer,r.title,money(r.price,r.currency),money(r.received,r.currency),money(r.remaining,r.currency),r.remaining>0?r.due:'—'].map(cell).join('')+'</tr>').join('');
+ const details=m.rows.map(r=>'<section class="campaign-statement-detail"><h3>'+E(r.customer+' — '+r.title)+'</h3><p>الهاتف: '+E(r.phone)+'</p>'+
+  table(['رقم الوصل','تاريخ الاستلام','المبلغ الواصل','الملاحظات'],r.payments.length?r.payments.map(p=>'<tr>'+[p.receipt,p.date,money(p.amount,r.currency),p.notes].map(cell).join('')+'</tr>').join(''):'<tr><td colspan="4">لا توجد دفعات مسجلة</td></tr>')+'</section>').join('');
+ return '<div class="overlay print-overlay campaign-statement-overlay"><div class="modal print-modal campaign-statement-modal" role="dialog" aria-modal="true">'+
+  '<div class="modalhead noprint"><h2>معاينة كشف دفعات الزبائن</h2><button type="button" class="close" data-action="close">'+uiIcon('x',18)+'</button></div>'+
+  '<div class="toolbar noprint"><button class="btn" type="button" data-action="print">'+uiIcon('printer',16)+' طباعة الكشف</button><button class="btn secondary" type="button" data-campaign-payment-report-download>'+uiIcon('download',16)+' تنزيل PDF</button></div>'+
+  '<article class="campaign-statement" dir="rtl"><header><h2>'+E(m.companyName)+'</h2><h1>'+E(m.title)+'</h1><p>تاريخ الكشف: '+E(m.date)+' — عدد الحملات: '+m.rows.length+'</p></header>'+
+  table(headings,summary||'<tr><td colspan="6">لا توجد حملات</td></tr>')+
+  '<div class="campaign-statement-totals">'+m.totals.map(t=>'<div><h3>'+E(t.currency==='IQD'?'إجمالي الدينار العراقي':'إجمالي الدولار الأمريكي')+'</h3>'+[['الإجمالي',t.price],['الواصل',t.received],['المتبقي',t.remaining]].map(([label,n])=>'<p><span>'+E(label)+'</span><strong>'+E(money(n,t.currency))+'</strong></p>').join('')+'</div>').join('')+'</div>'+
+  '<h2>سجل الدفعات المستلمة</h2>'+details+'<footer>مسؤول الحسابات: __________________ &nbsp; المدير المفوض: __________________</footer></article></div></div>';
+}
+async function downloadCampaignPaymentReport(button){
+ if(!canAccess('campaign_payments','read')||s.downloadingCampaignPaymentReport)return;
+ const writer=window.RaafatReportFiles;
+ if(!writer?.download)return toast('مكوّن تنزيل التقرير غير متاح. حدّث الصفحة.',true);
+ s.downloadingCampaignPaymentReport=true;if(button)button.disabled=true;
+ try{
+  const m=campaignPaymentReportModel(s.modal.campaignIds);
+  const cols=entries=>entries.map(([key,label])=>({key,label}));
+  const summaries=m.rows.map(r=>({customer:r.customer,title:r.title,price:money(r.price,r.currency),received:money(r.received,r.currency),remaining:money(r.remaining,r.currency),due:r.remaining>0?r.due:'—'}));
+  const totals=m.totals.map(t=>({currency:t.currency,price:money(t.price,t.currency),received:money(t.received,t.currency),remaining:money(t.remaining,t.currency)}));
+  const details=m.rows.flatMap(r=>r.payments.length?r.payments.map(p=>({...p,customer:r.customer,title:r.title,amount:money(p.amount,r.currency)})):[{customer:r.customer,title:r.title,receipt:'—',date:'—',amount:'—',notes:'لا توجد دفعات مسجلة'}]);
+  await writer.download({title:m.title,companyName:m.companyName,generatedAt:m.date,filenameBase:'كشف-دفعات-الزبائن-'+m.date,sheets:[
+   {name:'ملخص حسابات الحملات',columns:cols([['customer','الزبون'],['title','الحملة'],['price','الإجمالي'],['received','الواصل'],['remaining','المتبقي'],['due','الاستحقاق القادم']]),rows:summaries},
+   {name:'الإجماليات حسب العملة الأصلية',columns:cols([['currency','العملة'],['price','الإجمالي'],['received','الواصل'],['remaining','المتبقي']]),rows:totals},
+   {name:'سجل الدفعات المستلمة',columns:cols([['customer','الزبون'],['title','الحملة'],['receipt','رقم الوصل'],['date','تاريخ الاستلام'],['amount','المبلغ الواصل'],['notes','الملاحظات']]),rows:details}
+  ]},'pdf');
+  toast('تم تنزيل كشف الدفعات PDF.');
+ }catch(e){toast('تعذر تنزيل الكشف: '+(e.message||String(e)),true)}
+ finally{s.downloadingCampaignPaymentReport=false;if(button)button.disabled=false}
+}
 
 function landlordDeleteStats(id){
  const propertyIds=new Set(s.data.properties.filter(x=>x.landlord_id===id).map(x=>x.id));
@@ -2946,6 +3014,7 @@ function modalHtml(){
  if(s.modal?.kind==='landlordPdfEditor')return landlordPdfEditorHtml();
  if(s.modal?.kind==='staffRoleEditor')return staffRoleEditorHtml();
  if(s.modal?.kind==='hrDelete')return hrDeleteDialog();
+ if(s.modal?.kind==='campaignPaymentReport')return campaignPaymentReportHtml();
  if(s.modal?.kind==='payrollReport')return payrollReportHtml();
  if(s.modal?.kind==='payrollPayment')return payrollPaymentHtml();
  if(s.modal?.kind==='payrollReceiptReady')return payrollReceiptReadyHtml();
@@ -3801,6 +3870,8 @@ function bind(){
   s.campaignPaymentFocusId=null;s.search='';render();
  });
  document.querySelectorAll('[data-hr-delete]').forEach(x=>x.onclick=()=>{const [kind,id]=x.dataset.hrDelete.split(':');openHRDelete(kind,id)});
+ document.querySelectorAll('[data-campaign-payment-report]').forEach(x=>x.onclick=()=>openCampaignPaymentReport(x.dataset.campaignPaymentReport));
+ document.querySelectorAll('[data-campaign-payment-report-download]').forEach(x=>x.onclick=()=>downloadCampaignPaymentReport(x));
  document.querySelectorAll('[data-payroll-report]').forEach(x=>x.onclick=openPayrollReport);
  document.querySelectorAll('[data-payroll-report-download]').forEach(x=>x.onclick=()=>downloadPayrollReport(x));
  if($('#payrollReportActiveOnly'))$('#payrollReportActiveOnly').onchange=e=>{s.modal.activeOnly=e.target.checked;render()};
