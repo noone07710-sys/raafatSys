@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const source=readFileSync(new URL('../report-files.js',import.meta.url),'utf8');
-function renderer(){
+function renderer(expectedSize=[1191,842]){
  const draws=[],canvases=[];
  let pages=0;
  const document={
@@ -34,7 +34,7 @@ function renderer(){
   setTitle(){},setAuthor(){},setCreator(){},
   embedPng:async()=>({}),
   addPage(size){
-   assert.deepEqual(size,[1191,842],'report should be landscape A3 for readable tables');
+   assert.deepEqual(size,expectedSize,'report should use requested landscape page size');
    pages++;
    return {drawImage(){}};
   },
@@ -154,4 +154,18 @@ test('compact owner and customer PDF both visibly show the national card on thei
   assert.ok(texts.includes(sample.row.ownerName||sample.row.customerName),'missing person name beside card in '+sample.name);
   assert.ok(!texts.some(t=>t.includes('جدول 2 من')),'second table panel must not exist');
  }
+});
+
+test('expense PDF keeps all seven columns together on A4 landscape, including balances and totals',async()=>{
+ const env=renderer([841.89,595.28]);
+ const columns=['receipt','date','detail','status','total','paid','remaining'].map(key=>({key,label:key}));
+ const rows=Array.from({length:8},(_,i)=>({receipt:'INV-'+i,date:'2026-12-01',detail:'مصروف '+i,status:'مسدد جزئياً',total:'150,000 د.ع',paid:'60,000 د.ع',remaining:'90,000 د.ع'}));
+ rows.push({detail:'إجمالي 8 فاتورة',status:'الإجمالي',total:'1,200,000 د.ع',paid:'480,000 د.ع',remaining:'720,000 د.ع'});
+ const report={...env.report('المصروفات',columns,rows),pageSize:'A4-landscape'};
+ report.sheets[0].name='كشف المصروفات بالدينار العراقي';report.sheets[0].recordCount=8;
+ await env.render(report);
+ assert.equal(env.pages(),1);
+ assert.ok(env.draws.some(x=>x.value==='720,000 د.ع'));
+ assert.ok(env.draws.some(x=>x.value==='عدد السجلات: 8'));
+ for(const col of columns)assert.ok(env.draws.some(x=>x.value===col.label));
 });

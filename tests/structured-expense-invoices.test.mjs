@@ -15,7 +15,7 @@ function setup(){
  }
  let counter=0;
  const app=new Function('localStorage','document','crypto','createClient','window','FormData','File','setTimeout',
-  src+'\nreturn {s,openForm,saveForm,expenseLineItems,expensePaymentStatus,expenseInvoiceTotal,expenseInvoiceValidated,expenseOverview,expenseInvoiceForm,expenseCurrentItems,updateExpenseInvoiceTotals};'
+  src+'\nreturn {s,openForm,saveForm,expenseLineItems,expensePaymentStatus,expenseInvoiceTotal,expenseInvoiceValidated,expenseOverview,expenseReportModel,expenseReportPayload,openExpenseReport,expenseReportHtml,expenseInvoiceForm,expenseCurrentItems,updateExpenseInvoiceTotals};'
  )({getItem:()=>null,setItem:()=>{}},doc,{randomUUID:()=> 'item-'+(++counter)},()=>{},
   {},MockFormData,MockFile,()=>{});
  app.s.demo=true;app.s.staff={role:'admin'};app.s.displayCurrency='IQD';app.s.settings.usd_iqd=1500;
@@ -165,4 +165,43 @@ test('browser validation: hidden partial-paid input cannot silently block paid/u
  assert.equal(inputs.transfer_image.disabled,false);
  assert.equal(inputs.transfer_image.required,true);
  assert.equal(display.expenseInvoiceBalance.textContent,'12,000 د.ع');
+});
+
+test('expense report separates paid, unpaid, partial and outstanding; IQD totals include each invoice once',()=>{
+ const {app}=setup(),{s}=app;
+ s.displayCurrency='USD';
+ s.data.company_expenses=[
+ {id:'paid',title:'مدفوع',category:'office',expense_date:'2026-12-01',amount:10000,paid_amount:10000,currency:'IQD'},
+ {id:'unpaid',title:'غير مدفوع',category:'office',expense_date:'2026-12-02',amount:20,paid_amount:0,currency:'USD'},
+ {id:'partial',title:'جزئي',category:'office',expense_date:'2026-12-03',amount:100,paid_amount:40,currency:'USD',expense_items:[product('ورق','stationery','shared',1,30),product('مواد','stationery','shared',1,70)]},
+ {id:'legacy',title:'سابق',category:'office',expense_date:'2026-11-01',amount:5000,currency:'IQD'},
+ {id:'salary',title:'راتب',category:'salaries',expense_date:'2026-12-04',amount:1000,currency:'IQD'}
+ ];
+ const before=JSON.stringify(s.data.company_expenses);
+ const m=app.expenseReportModel({status:'all'});
+ assert.equal(m.rows.length,4);
+ assert.deepEqual(m.totals,{total:195000,paid:75000,remaining:120000});
+ assert.deepEqual(app.expenseReportModel({status:'paid'}).rows.map(r=>r.id),['legacy','paid']);
+ assert.deepEqual(app.expenseReportModel({status:'unpaid'}).rows.map(r=>r.id),['unpaid']);
+ assert.deepEqual(app.expenseReportModel({status:'partial'}).totals,{total:150000,paid:60000,remaining:90000});
+ assert.deepEqual(app.expenseReportModel({status:'outstanding'}).rows.map(r=>r.id),['unpaid','partial']);
+ assert.equal(app.expenseReportModel({from:'2026-12-02',to:'2026-12-02'}).rows.length,1);
+ assert.throws(()=>app.expenseReportModel({from:'2026-12-04',to:'2026-12-01'}),/تاريخ البداية/);
+ const payload=app.expenseReportPayload(m);
+ assert.equal(payload.pageSize,'A4-landscape');
+ assert.equal(payload.sheets.length,1);
+ assert.equal(payload.sheets[0].rows.length,5);
+ assert.equal(payload.sheets[0].recordCount,4);
+ assert.match(payload.sheets[0].rows.at(-1).total,/195,000 د\.ع/);
+ assert.doesNotMatch(JSON.stringify(payload),/\$|USD/);
+ assert.match(app.expenseOverview(),/data-expense-report/);
+ app.openExpenseReport();
+ s.modal.status='partial';
+ const html=app.expenseReportHtml();
+ assert.match(html,/طباعة التقرير \(PDF\)/);
+ assert.match(html,/90,000 د\.ع/);
+ assert.doesNotMatch(html,/\$/);
+ assert.equal(JSON.stringify(s.data.company_expenses),before);
+ s.settings.usd_iqd=0;
+ assert.throws(()=>app.expenseReportModel({status:'all'}),/سعر الصرف/);
 });

@@ -1204,3 +1204,11 @@
 /* Single currency statement: the totals card fills the available width. */
 .campaign-statement-totals{grid-template-columns:1fr}
 @media print{.campaign-statement-totals{grid-template-columns:1fr}}
+
+/* Expense report filters and independent PDF preview. */
+.expense-report-modal{width:min(1180px,96vw);max-width:1180px}
+.expense-report-controls{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin:12px 0}
+.expense-report{margin-top:16px}.expense-report-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.expense-report-metrics>div{background:#edf6f1;border:1px solid #c6ddd2;border-radius:9px;padding:12px;display:grid;gap:5px;color:#216456}
+.expense-report-table{overflow-x:auto}.expense-report-table table{min-width:720px}.expense-report-table th:nth-child(3){width:28%}
+@media(max-width:650px){.expense-report-controls{grid-template-columns:1fr}.expense-report-metrics{grid-template-columns:1fr}.expense-intro .inline{flex-wrap:wrap}}

@@ -1564,6 +1564,98 @@ function leaseInstallmentsOverview(){
  '</section>';
 }
 
+
+const EXPENSE_REPORT_FILTERS={all:'جميع المصروفات',paid:'المسددة بالكامل',unpaid:'غير المسددة نهائياً',partial:'المسددة جزئياً',outstanding:'جميع الفواتير التي عليها متبقي'};
+function expenseReportModel(options={}){
+ const filter=Object.hasOwn(EXPENSE_REPORT_FILTERS,options.status)?options.status:'all';
+ const from=String(options.from||''),to=String(options.to||'');
+ if(from&&to&&from>to)throw Error('تاريخ البداية يجب أن يكون قبل تاريخ النهاية أو مساوياً له.');
+ const selected=(s.data.company_expenses||[]).filter(e=>{
+  if(expenseLineItems(e).some(line=>line.category==='salaries'))return false;
+  const status=expensePaymentStatus(e),date=String(e.expense_date||'');
+  return (!from||date>=from)&&(!to||date<=to)&&
+   (filter==='all'||(filter==='outstanding'?status!=='paid':status===filter));
+ }).slice().sort((a,b)=>String(a.expense_date||'').localeCompare(String(b.expense_date||''))||
+  String(a.receipt_number||'').localeCompare(String(b.receipt_number||'')));
+ const rate=Number(s.settings.usd_iqd);
+ if(selected.some(e=>e.currency==='USD')&&(!Number.isFinite(rate)||rate<=0))
+  throw Error('سعر الصرف غير صالح. راجع إعدادات العملة قبل إعداد التقرير.');
+ const rows=selected.map(e=>{
+  const amount=Number(e.amount),paid=expensePaidAmount(e);
+  if(!['IQD','USD'].includes(e.currency)||!Number.isFinite(amount)||!Number.isFinite(paid)||amount<0||paid<0||paid>amount+0.001)
+   throw Error('بيانات مالية غير صالحة في الفاتورة '+(e.receipt_number||e.title||e.id)+'، راجعها قبل الطباعة.');
+  const iqd=n=>Math.round(n*(e.currency==='USD'?rate:1));
+  const total=iqd(amount),settled=iqd(Math.min(paid,amount));
+  const items=expenseLineItems(e);
+  const departments=[...new Set(items.map(item=>EXPENSE_DEPARTMENTS.find(([id])=>id===item.department)?.[1]).filter(Boolean))];
+  const categories=[...new Set(items.map(item=>EXPENSE_CATEGORY_LABELS[item.category]||item.category).filter(Boolean))];
+  const descriptions=[...new Set(items.map(item=>item.description).filter(Boolean))];
+  const detail=[e.title||'—',descriptions.filter(d=>d!==e.title).join('، '),categories.join('، '),departments.join('، '),e.paid_by?'المسؤول: '+e.paid_by:''].filter(Boolean).join(' — ');
+  return {id:e.id,receipt:e.receipt_number||'—',date:e.expense_date||'—',detail,
+   status:expensePaymentStatus(e),total,paid:settled,remaining:total-settled};
+ });
+ const totals=Object.fromEntries(['total','paid','remaining'].map(k=>[k,rows.reduce((n,row)=>n+row[k],0)]));
+ if(!Object.values(totals).every(Number.isSafeInteger))throw Error('إجماليات التقرير تتجاوز الدقة الرقمية المسموحة.');
+ return {rows,totals,filter,from,to,filterLabel:EXPENSE_REPORT_FILTERS[filter],companyName:companyValue('company_name'),date:today()};
+}
+function expenseReportPayload(m){
+ const cols=[['receipt','رقم الوصل'],['date','التاريخ'],['detail','بيان المصروف / القسم / المسؤول'],['status','حالة التسديد'],['total','الإجمالي'],['paid','المسدد'],['remaining','المتبقي']].map(([key,label])=>({key,label}));
+ const formatted=row=>({...row,total:money(row.total,'IQD'),paid:money(row.paid,'IQD'),remaining:money(row.remaining,'IQD')});
+ const rows=m.rows.map(r=>formatted({...r,status:EXPENSE_PAYMENT_LABELS[r.status]}));
+ if(rows.length)rows.push(formatted({receipt:'',date:'',detail:'إجمالي '+m.rows.length+' فاتورة',status:'الإجمالي',...m.totals}));
+ const period=m.from||m.to?' — '+(m.from||'البداية')+' إلى '+(m.to||'اليوم وما بعده'):'';
+ return {title:'تقرير المصروفات — '+m.filterLabel,companyName:m.companyName,generatedAt:m.date,
+  filenameBase:'تقرير-المصروفات-'+m.filterLabel+'-'+m.date+(m.from||m.to?'-'+(m.from||'الكل')+'-'+(m.to||'الكل'):''),
+  pageSize:'A4-landscape',sheets:[{name:'كشف المصروفات بالدينار العراقي',subtitle:m.filterLabel+period,recordCount:m.rows.length,columns:cols,rows}]};
+}
+function openExpenseReport(){
+ if(!canAccess('expenses','read'))return toast('ليس لديك صلاحية عرض المصروفات.',true);
+ s.modal={kind:'expenseReport',status:'all',from:'',to:''};render();
+}
+function expenseReportHtml(){
+ if(!canAccess('expenses','read'))return '';
+ const o=s.modal;
+ let m,error='';
+ try{m=expenseReportModel(o)}catch(e){error=e.message}
+ const cell=v=>'<td>'+E(v)+'</td>';
+ const controls='<div class="expense-report-controls noprint"><label class="field"><span>حالة التسديد</span><select id="expenseReportStatus">'+Object.entries(EXPENSE_REPORT_FILTERS).map(([key,label])=>'<option value="'+key+'"'+(o.status===key?' selected':'')+'>'+E(label)+'</option>').join('')+'</select></label>'+
+  '<label class="field"><span>من تاريخ (اختياري)</span><input id="expenseReportFrom" type="date" value="'+E(o.from)+'"></label>'+
+  '<label class="field"><span>إلى تاريخ (اختياري)</span><input id="expenseReportTo" type="date" value="'+E(o.to)+'"></label></div>';
+ const actions='<div class="inline noprint"><button type="button" class="btn" data-expense-report-pdf="print"'+(!m?.rows.length?' disabled':'')+'>'+uiIcon('printer',16)+' طباعة التقرير (PDF)</button>'+
+  '<button type="button" class="btn secondary" data-expense-report-pdf="download"'+(!m?.rows.length?' disabled':'')+'>'+uiIcon('download',16)+' تنزيل PDF</button></div>';
+ const content=error?'<div class="notice">'+E(error)+'</div>':
+ '<article class="campaign-statement expense-report" dir="rtl"><header><h2>'+E(m.companyName)+'</h2><h1>تقرير المصروفات — '+E(m.filterLabel)+'</h1><p>تاريخ التقرير: '+E(m.date)+' — عدد الفواتير: '+m.rows.length+' — العملة: الدينار العراقي</p></header>'+
+ '<div class="expense-report-metrics">'+[['إجمالي المصروفات',m.totals.total],['المسدّد',m.totals.paid],['المتبقي',m.totals.remaining]].map(([label,value])=>'<div><small>'+E(label)+'</small><strong>'+E(money(value,'IQD'))+'</strong></div>').join('')+'</div>'+
+ '<div class="expense-report-table"><table><thead><tr>'+['رقم الوصل','التاريخ','بيان المصروف','الحالة','الإجمالي','المسدّد','المتبقي'].map(x=>'<th>'+E(x)+'</th>').join('')+'</tr></thead><tbody>'+
+ (m.rows.length?m.rows.map(r=>'<tr>'+[r.receipt,r.date,r.detail,EXPENSE_PAYMENT_LABELS[r.status],money(r.total,'IQD'),money(r.paid,'IQD'),money(r.remaining,'IQD')].map(cell).join('')+'</tr>').join(''):'<tr><td colspan="7">لا توجد فواتير مطابقة</td></tr>')+
+ '</tbody></table></div></article>';
+ return '<div class="overlay"><div class="modal expense-report-modal" role="dialog" aria-modal="true"><div class="modalhead"><h2>طباعة تقرير المصروفات</h2><button type="button" class="close" data-action="close">'+uiIcon('x',18)+'</button></div>'+controls+actions+content+'</div></div>';
+}
+async function outputExpenseReport(mode,button){
+ if(!canAccess('expenses','read')||s.outputtingExpenseReport||s.modal?.kind!=='expenseReport')return;
+ const writer=window.RaafatReportFiles;
+ if(!writer?.pdf||!writer?.download)return toast('مكوّن PDF غير متاح. حدّث الصفحة.',true);
+ let report;
+ try{const model=expenseReportModel(s.modal);if(!model.rows.length)return toast('لا توجد فواتير للطباعة.',true);report=expenseReportPayload(model)}
+ catch(e){return toast(e.message,true)}
+ // Open synchronously so popup blockers do not intercept the generated PDF.
+ const tab=mode==='print'?window.open('','_blank'):null;
+ if(mode==='print'&&!tab)return toast('اسمح بالنوافذ المنبثقة أو استخدم تنزيل PDF.',true);
+ s.outputtingExpenseReport=true;if(button)button.disabled=true;
+ try{
+  if(tab){
+   tab.document.title=report.title;tab.document.body.textContent='جارٍ إعداد ملف PDF للطباعة…';
+   const file=await writer.pdf(report),url=URL.createObjectURL(file);
+   if(tab.closed){URL.revokeObjectURL(url);return}
+   tab.location.replace(url);
+   // Keep the URL alive for the PDF viewer until it has loaded.
+   setTimeout(()=>URL.revokeObjectURL(url),600000);
+   toast('تم فتح PDF للطباعة. استخدم زر الطابعة داخل عارض الملف.');
+  }else{await writer.download(report,'pdf');toast('تم تنزيل تقرير المصروفات PDF.')}
+ }catch(e){if(tab&&!tab.closed)tab.close();toast('تعذر إعداد التقرير: '+(e.message||String(e)),true)}
+ finally{s.outputtingExpenseReport=false;if(button)button.disabled=false}
+}
+
 function expenseOverview(){
  // Historical salary invoices remain intact as read-only payroll archive,
  // never mixed with general expenses or counted twice.
@@ -1640,7 +1732,8 @@ function expenseOverview(){
  return '<section class="expense-page"><div class="expense-intro">'+
   '<div><h2>المصروفات والفواتير الداخلية</h2>'+
   '<p>إدارة فواتير المشتريات والخدمات، توزيع التكاليف حسب الأقسام، ومتابعة أرصدة السداد والمرفقات.</p></div>'+
-  '<button type="button" class="btn" data-new="company_expenses">'+uiIcon('plus',17)+' تسجيل فاتورة</button></div>'+
+  '<div class="inline"><button type="button" class="btn secondary" data-expense-report>'+uiIcon('printer',16)+' طباعة تقرير المصروفات</button>'+
+  '<button type="button" class="btn" data-new="company_expenses">'+uiIcon('plus',17)+' تسجيل فاتورة</button></div></div>'+
   '<div class="expense-stat-grid">'+tiles+'</div>'+
   (categoryTotals?'<details class="expense-categories expense-category-expand">'+
    '<summary>التوزيع المحاسبي حسب نوع المصروف <span>· '+paidCount+' فاتورة مسددة بالكامل</span></summary>'+
@@ -3017,6 +3110,7 @@ function modalHtml(){
  if(s.modal?.kind==='landlordPdfEditor')return landlordPdfEditorHtml();
  if(s.modal?.kind==='staffRoleEditor')return staffRoleEditorHtml();
  if(s.modal?.kind==='hrDelete')return hrDeleteDialog();
+ if(s.modal?.kind==='expenseReport')return expenseReportHtml();
  if(s.modal?.kind==='campaignPaymentReport')return campaignPaymentReportHtml();
  if(s.modal?.kind==='payrollReport')return payrollReportHtml();
  if(s.modal?.kind==='payrollPayment')return payrollPaymentHtml();
@@ -3902,6 +3996,11 @@ function bind(){
  document.querySelectorAll('[data-delete-site]').forEach(x=>x.onclick=()=>openSiteDelete(x.dataset.deleteSite));
  document.querySelectorAll('[data-delete-contract]').forEach(x=>x.onclick=()=>{const [table,id]=x.dataset.deleteContract.split(':');openContractDelete(table,id)});
  document.querySelectorAll('[data-site-deactivate]').forEach(x=>x.onclick=()=>deactivateSite(x.dataset.siteDeactivate));
+ document.querySelectorAll('[data-expense-report]').forEach(x=>x.onclick=openExpenseReport);
+ document.querySelectorAll('[data-expense-report-pdf]').forEach(x=>x.onclick=()=>outputExpenseReport(x.dataset.expenseReportPdf,x));
+ for(const [id,key] of [['expenseReportStatus','status'],['expenseReportFrom','from'],['expenseReportTo','to']]){
+  const input=$('#'+id);if(input)input.onchange=()=>{if(s.modal?.kind==='expenseReport'){s.modal[key]=input.value;render()}};
+ }
  document.querySelectorAll('[data-expense-proof]').forEach(x=>x.onclick=()=>showExpenseTransferProof(x.dataset.expenseProof));
  for(const [formId,inputId,buttonId,handler] of [
   ['hrDeleteForm','hrDeleteConfirmation','hrDeleteSubmit',hrDeleteConfirmed],

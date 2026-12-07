@@ -184,6 +184,7 @@
  // in ONE real table on the first page. In particular, national IDs must never
  // be pushed onto a separate column panel that looks like a missing field.
  const COMPACT_WIDTHS={
+  'كشف المصروفات بالدينار العراقي':{receipt:105,date:112,detail:300,status:126,total:146,paid:147,remaining:147},
   'كشف الرواتب الشهرية':{name:330,jobTitle:300,hiredAt:190,salaryText:263},
   'العقارات والقطع حسب المالك':{
    ownerName:136,nationalId:153,phone:116,propertyName:132,
@@ -272,7 +273,7 @@
     canvas.toBlob(blob=>blob?blob.arrayBuffer().then(resolve,reject):
      reject(Error('تعذر رسم صفحة PDF')),'image/png')):
     await fetch(canvas.toDataURL('image/png')).then(r=>r.arrayBuffer());
-   const image=await doc.embedPng(bytes),size=isPayroll?[841.89,595.28]:[PAGE.width,PAGE.height],p=doc.addPage(size);
+   const image=await doc.embedPng(bytes),size=isPayroll||report.pageSize==='A4-landscape'?[841.89,595.28]:[PAGE.width,PAGE.height],p=doc.addPage(size);
    p.drawImage(image,{x:0,y:0,width:size[0],height:size[1]});
    canvas=null;ctx=null;
   }
@@ -281,8 +282,8 @@
    fill(0,0,PAGE.width,9,'#164638');
    text(report.companyName||'شركة رأفت',PAGE.width-PAGE.margin,32,isPayroll?17:12,'#285544',true);
    text(report.title,PAGE.width-PAGE.margin,65,isPayroll?26:17,'#143c30',true);
-   text(isPayroll&&report.monthLabel?'شهر الاستحقاق: '+report.monthLabel:sheet.name+' — جدول '+part+' من '+partCount,PAGE.width-PAGE.margin,88,isPayroll?15:12,'#48695d',true);
-   text('عدد السجلات: '+(sheet.rows||[]).length,PAGE.margin+155,85,isPayroll?14:10,'#536960');
+   text(isPayroll&&report.monthLabel?'شهر الاستحقاق: '+report.monthLabel:(sheet.subtitle||sheet.name)+' — جدول '+part+' من '+partCount,PAGE.width-PAGE.margin,88,isPayroll?15:12,'#48695d',true);
+   text('عدد السجلات: '+(sheet.recordCount??(sheet.rows||[]).length),PAGE.margin+155,85,isPayroll?14:10,'#536960');
    fill(PAGE.margin,98,W,1,'#dce6e0');
    fill(PAGE.margin,PAGE.height-39,W,1,'#dce6e0');
    text('صفحة '+pageNo,PAGE.margin+79,PAGE.height-18,9,'#667875');
