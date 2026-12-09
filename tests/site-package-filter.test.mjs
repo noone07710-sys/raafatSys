@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-test('A-E billboard categories filter sites and reject cross-package bookings',()=>{
+test('A-E sites retain valid classifications and support mixed-category bookings',()=>{
  const source=readFileSync(new URL('../app.js',import.meta.url),'utf8')
   .replace(/^import[^\n]*\n/,'').replace(/\nbootstrap\(\);\s*$/,'');
  const appNode={innerHTML:''};
@@ -15,9 +15,9 @@ test('A-E billboard categories filter sites and reject cross-package bookings',(
  };
  const {
   s,defs,columns,codedSitePackage,sitePackageId,siteMatchesPackage,
-  selectedSiteCards,fieldHtml,openForm,formValidate,seededDemoPackages,seededDemoRates,showVal
+  selectedSiteCards,fieldHtml,openForm,formValidate,seededDemoPackages,seededDemoRates,showVal,quoteCampaign,campaignContractData
  }=new Function('localStorage','document','crypto','createClient','window',source+
-  '\nreturn {s,defs,columns,codedSitePackage,sitePackageId,siteMatchesPackage,selectedSiteCards,fieldHtml,openForm,formValidate,seededDemoPackages,seededDemoRates,showVal};'
+  '\nreturn {s,defs,columns,codedSitePackage,sitePackageId,siteMatchesPackage,selectedSiteCards,fieldHtml,openForm,formValidate,seededDemoPackages,seededDemoRates,showVal,quoteCampaign,campaignContractData};'
  )({getItem:()=>null,setItem:()=>{}},document,{randomUUID:()=> 'test-uid'},()=>{}, {});
  s.demo=true;s.staff={role:'admin'};
  s.data.packages=seededDemoPackages();s.data.package_rates=seededDemoRates();
@@ -57,19 +57,17 @@ test('A-E billboard categories filter sites and reject cross-package bookings',(
   const html=selectedSiteCards({package_id:id(letter)});
   assert.match(html,new RegExp('القطع المتاحة للباقة '+letter));
   for(const other of ['A','B','C','D','E']){
-   assert.equal(html.includes('data-site-id="site'+other+'"'),letter===other,
-    letter+' should show only its own '+other+' registered site');
+   assert.equal(html.includes('data-site-id="site'+other+'"'),true, 'all valid categories remain selectable');
   }
  }
  assert.match(selectedSiteCards({package_id:id('A')}),/data-site-id="legacyA"/);
  assert.doesNotMatch(selectedSiteCards({package_id:id('A')}),/data-site-id="notA"/);
  assert.doesNotMatch(selectedSiteCards({package_id:id('A')}),/data-site-id="conflict"/);
  assert.match(selectedSiteCards({package_id:id('E')}),/data-site-id="legacyE"/);
- assert.doesNotMatch(selectedSiteCards({package_id:''}),/data-site-id=/);
+ assert.match(selectedSiteCards({package_id:''}),/data-site-id="siteA"/);
 
  s.modal.siteIds=['siteB'];
- assert.match(selectedSiteCards({package_id:id('A')}),/قطع مرتبطة سابقاً/);
- assert.doesNotMatch(selectedSiteCards({package_id:id('A')}),/data-site-id="siteB"/);
+ assert.match(selectedSiteCards({package_id:id('A')}),/data-site-id="siteB" checked/);
 
  assert.doesNotThrow(()=>formValidate('ad_sites', {code:'A01',name:'جديدة A',package_id:id('A'),site_type:'roadside'}));
  assert.throws(()=>formValidate('ad_sites',{code:'A01',package_id:id('B'),site_type:'roadside'}),/لا يطابق الباقة/);
@@ -84,11 +82,22 @@ test('A-E billboard categories filter sites and reject cross-package bookings',(
  s.data.campaigns=[];s.data.campaign_sites=[];
 
  const campaign={customer_id:'customer-1',package_id:id('A'),start_date:'2026-11-14',months:3,locations:'تكريت',price:280,currency:'USD'};
- assert.throws(()=>formValidate('campaigns',campaign),/لا تتبع الباقة/);
+ assert.doesNotThrow(()=>formValidate('campaigns',campaign));
  s.modal.siteIds=['siteA','legacyA'];
  assert.doesNotThrow(()=>formValidate('campaigns',campaign));
  s.modal.siteIds=['siteE'];
- assert.throws(()=>formValidate('campaigns',campaign),/لا تتبع الباقة/);
+ assert.throws(()=>formValidate('campaigns',campaign),/siteE|E\/8|قياس|القطع/);
+ s.data.properties=[{id:'roof',area_m2:10,width_m:2,height_m:5}];
+ s.data.ad_sites.find(x=>x.id==='siteE').rooftop_property_id='roof';
+ const mixed=['siteA','siteB','siteE'];
+ s.modal.siteIds=mixed;
+ const q=quoteCampaign({...campaign,quantity:3,ad_faces:2},mixed);
+ assert.equal(q.total,280+520+10*3*12);
+ assert.equal(q.quantity,3);
+ assert.equal(q.area,10);
+ assert.equal(quoteCampaign({...campaign,quantity:3,ad_faces:1},mixed).total,140+260+10*3*12);
+ assert.equal(quoteCampaign({...campaign,months:1},mixed),null);
+ assert.doesNotThrow(()=>formValidate('campaigns',campaign));
  s.modal.siteIds=[];
 
  // A newly generated contract can only use the selected campaign's exact pieces.
@@ -103,6 +112,11 @@ test('A-E billboard categories filter sites and reject cross-package bookings',(
  };
  assert.throws(()=>formValidate('customer_contracts',{...expected,site_id:'siteB'}),/بيانات العقد يجب أن تتطابق/);
  assert.doesNotThrow(()=>formValidate('customer_contracts',expected));
+ s.data.campaign_sites.push({campaign_id:cam.id,site_id:'siteB'},{campaign_id:cam.id,site_id:'siteE'});
+ const mixedContract=campaignContractData({...cam,quantity:3,price:1160,requested_area_m2:10});
+ assert.equal(mixedContract.campaign_sites_snapshot.length,3);
+ assert.equal(mixedContract.rented_area_m2,10);
+ assert.equal(mixedContract.amount,1160);
 
  s.modal={table:'customer_contracts'};
  const siteField=defs.customer_contracts.fields.find(f=>f[0]==='site_id');
