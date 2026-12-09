@@ -283,25 +283,60 @@ function discountedByFaces(pkg,faces){
  return ['A','B','C','D'].includes(String(pkg?.code||'').toUpperCase())&&
   pkg?.pricing_mode!=='sqm_month'&&Number(faces)===1;
 }
+// Group boards by their real category; keep package_id as a legacy anchor.
+function campaignGroups(v,ids=[]){
+ const map=new Map();
+ for(const id of new Set(ids||[])){
+  const pkg=lookup('packages',sitePackageId(lookup('ad_sites',id)));
+  if(!pkg)return [];
+  if(!map.has(pkg.id))map.set(pkg.id,{pkg,ids:[]});
+  map.get(pkg.id).ids.push(id);
+ }
+ if(!map.size){const pkg=lookup('packages',v.package_id);if(pkg)map.set(pkg.id,{pkg,ids:[]});}
+ return [...map.values()].sort((a,b)=>String(a.pkg.code).localeCompare(String(b.pkg.code)));
+}
+function campaignGroupName(v,ids=[]){return campaignGroups(v,ids).map(g=>g.pkg.code).join(' + ')||'—';}
+function campaignCommonMonths(v,ids=[]){
+ const groups=campaignGroups(v,ids);return groups.length?packageMonths(groups[0].pkg).filter(m=>groups.every(g=>packageMonths(g.pkg).includes(m))):[];
+}
+function campaignRoofIds(v,ids=[]){return campaignGroups(v,ids).filter(g=>g.pkg.pricing_mode==='sqm_month').flatMap(g=>g.ids);}
+function campaignGroupError(v,ids=[]){
+ const groups=campaignGroups(v,ids);if(!groups.length)return 'اختر فئة أو قطعاً إعلانية مسجلة';
+ for(const g of groups){
+  if(!packageMonths(g.pkg).includes(Number(v.months)))return 'مدة غير مسعّرة للفئة '+g.pkg.code;
+  if(g.pkg.pricing_mode==='sqm_month'&&(!g.ids.length||selectedRooftopAreas(g.ids).invalid.length))return 'الفئة E تتطلب سطحاً مسجلاً بقياس صحيح';
+ }
+ return '';
+}
 function quoteCampaign(v,ids=[]){
- const pkg=lookup('packages',v.package_id);if(!pkg)return null;
- const count=Math.max(1,Number(v.quantity)||1,(ids||[]).length);
- const area=pkg.pricing_mode==='sqm_month'?campaignSiteArea(ids):0;
+ const groups=campaignGroups(v,ids);if(!groups.length||campaignGroupError(v,ids))return null;
  const currency=v.currency||'USD',months=Number(v.months);
- const rawUsd=quotePackageRaw(pkg,months,count,area,'USD');
- const faces=campaignFaces(v,pkg),factor=discountedByFaces(pkg,faces)?0.5:1;
- if(rawUsd===null)return null;
- return {usd:roundAmount(rawUsd*factor),total:packagePriceRound(quotePackageRaw(pkg,months,count,area,currency)*factor,currency),quantity:count,area,faces,baseUsd:roundAmount(rawUsd)};
+ let total=0,usd=0,baseUsd=0,quantity=0,area=0;const lines=[];
+ for(const g of groups){
+  const pkg=g.pkg,roof=pkg.pricing_mode==='sqm_month';
+  const count=roof?g.ids.length:groups.length>1?g.ids.length:Math.max(1,Number(v.quantity)||1,g.ids.length);
+  const size=roof?campaignSiteArea(g.ids):0;
+  const raw=quotePackageRaw(pkg,months,count,size,currency),rawUsd=quotePackageRaw(pkg,months,count,size,'USD');
+  if(raw===null||rawUsd===null)return null;
+  const faces=campaignFaces(v,pkg),factor=discountedByFaces(pkg,faces)?0.5:1;
+  total+=raw*factor;usd+=rawUsd*factor;baseUsd+=rawUsd;quantity+=count;area+=size;
+  lines.push({code:pkg.code,quantity:count,area:size,faces,total:packagePriceRound(raw*factor,currency)});
+ }
+ return {usd:roundAmount(usd),total:packagePriceRound(total,currency),quantity,area:roundAmount(area),faces:campaignFaces(v,groups[0].pkg),baseUsd:roundAmount(baseUsd),lines};
 }
 function refreshCampaignQuote(){
  if(s.modal?.table!=='campaigns')return;
- const v=s.modal.data, pkg=lookup('packages',v.package_id);
- const ids=s.modal.siteIds||[];
- v.requested_area_m2=pkg?.pricing_mode==='sqm_month'?(campaignSiteArea(ids)||null):null;
- if(pkg?.pricing_mode==='sqm_month'){v.quantity=Math.max(1,ids.length);v.ad_faces=1;}
- if(!s.modal.autoPrice)return;
- const quoted=quoteCampaign(v,ids);
- v.price=quoted?quoted.total:0;
+ const v=s.modal.data,ids=s.modal.siteIds||[],groups=campaignGroups(v,ids);
+ if(ids.length&&groups.length){
+  v.package_id=groups[0].pkg.id;
+  if(groups.length>1||groups[0].pkg.pricing_mode==='sqm_month')v.quantity=ids.length;
+ }
+ const roofs=campaignRoofIds(v,ids);
+ v.requested_area_m2=roofs.length?campaignSiteArea(roofs)||null:null;
+ const months=campaignCommonMonths(v,ids);
+ if(months.length&&!months.includes(Number(v.months)))v.months=months[0];
+ if(groups.length===1&&groups[0].pkg.pricing_mode==='sqm_month')v.ad_faces=1;
+ if(s.modal.autoPrice){const quoted=quoteCampaign(v,ids);v.price=quoted?quoted.total:0;}
 }
 function packageRatesMarkup(pkg,currency=s.displayCurrency){
  const tiers=packageRates(pkg);
@@ -1042,7 +1077,7 @@ function showVal(k,row,f){
   const linked=lookup('packages',sitePackageId(row));
   return E(linked?linked.code+' — '+linked.name:'غير مصنّف');
  }
- if(f==='package_id')return E(nameOf('packages',v));
+ if(f==='package_id')return E(k==='campaigns'?campaignGroupName(row,linkedSites(row.id).map(site=>site.id)):k==='customer_contracts'?row.package_name_snapshot||nameOf('packages',v):nameOf('packages',v));
  if(f==='site_id')return E(nameOf('ad_sites',v));
  if(f==='campaign_id')return E(nameOf('campaigns',v));
  if(f==='lease_id'){const lease=lookup('leases',v);return E(lease?numberedContract(lease.contract_number)+' — '+nameOf('landlords',lease.landlord_id):'—');}
@@ -2497,42 +2532,24 @@ function packageRatesEditor(){
  }).join('')+'</div></div>';
 }
 function packagePricingInfo(v){
- const pkg=lookup('packages',v.package_id);
- if(!pkg)return '<div class="notice full">اختر الباقة أولاً لعرض مددها وأسعارها.</div>';
- const ids=s.modal?.siteIds||[],roofMode=pkg.pricing_mode==='sqm_month';
- const roofs=selectedRooftopAreas(ids);
- const q=quoteCampaign(v,ids);
- const formula=roofMode?
-  'مساحة الأسطح المختارة ('+fmt(roofs.area)+' م²) × سعر المتر الشهري × '+Number(v.months||0)+' أشهر':
-  'سعر القطعة لمدة '+Number(v.months||0)+' أشهر × '+Math.max(1,Number(v.quantity)||1,ids.length)+' قطعة × '+(campaignFaces(v,pkg)===1?'50% (خصم وجه واحد)':'100% (وجهان)');
- const details=roofMode?'<div class="campaign-auto-area"><strong>المساحة المحتسبة تلقائياً: '+E(fmt(roofs.area))+' م²</strong>'+
-  '<small>من القياسات المسجلة مسبقاً في قسم الأسطح والعقارات، دون إدخال الأمتار من جديد.</small>'+
-  (roofs.sites.length?'<small>'+E(roofs.sites.map(x=>(x.code||x.name)+' ('+fmt(x.area)+' م²)').join('، '))+'</small>':'')+
-  (roofs.invalid.length?'<small class="campaign-area-error">هذه القطع بلا سطح مرتبط بقياس صحيح: '+E(roofs.invalid.join('، '))+'. صحّح ربط السطح وقياسه أولاً.</small>':'')+
-  (!ids.length?'<small class="campaign-area-error">اختَر سطحاً من قائمة قطع الباقة E حتى تظهر المساحة والسعر.</small>':'')+
-  '</div>':'';
- return '<div class="notice full"><b>'+E(pkg.name)+'</b> · '+E(formula)+details+
-  '<div style="margin-top:6px">'+
-  (q&&(!roofMode||!roofs.invalid.length)?'<strong>'+E(money(q.total,v.currency||'USD'))+'</strong> <small>('+E(money(q.usd,'USD'))+')</small>':
-   '<b>'+E(roofMode?'اختَر سطحاً مسجلاً بقياس صحيح ومدة تسعير معتمدة':'الرجاء اختيار مدة مسعّرة صحيحة')+'</b>')+
-  '</div></div>';
+ const ids=s.modal?.siteIds||[],q=quoteCampaign(v,ids),currency=v.currency||'USD';
+ if(!q)return '<div class="notice full">'+E(campaignGroupError(v,ids)||'اختر القطع والمدة لإظهار السعر')+'</div>';
+ return '<div class="notice full"><b>التسعير حسب الفئات</b>'+q.lines.map(line=>'<div>'+E(line.code+' — '+line.quantity+' قطعة'+(line.area?' · '+fmt(line.area)+' م²':' · '+line.faces+' وجه')+' — '+money(line.total,currency))+'</div>').join('')+'<strong>الإجمالي: '+E(money(q.total,currency))+'</strong></div>';
 }
-
-
 
 function campaignContractData(campaign){
  if(!campaign)return {campaign_id:'',customer_id:'',package_id:'',site_id:'',contract_type:'',ad_faces:2,
   duration_months:3,rented_area_m2:null,start_date:'',end_date:'',amount:0,currency:'USD'};
  const pkg=lookup('packages',campaign.package_id);
- const sites=linkedSites(campaign.id);
+ const sites=linkedSites(campaign.id).slice().sort((a,b)=>String(a.code).localeCompare(String(b.code)));
  const siteIds=sites.map(site=>site.id);
  const start=campaign.start_date||'';
  const months=Number(campaign.months||0);
- const area=Number(campaign.requested_area_m2)>0?Number(campaign.requested_area_m2):campaignSiteArea(siteIds)||null;
+ const area=Number(campaign.requested_area_m2)>0?Number(campaign.requested_area_m2):campaignSiteArea(campaignRoofIds(campaign,siteIds))||null;
  return {
   campaign_id:campaign.id,customer_id:campaign.customer_id,package_id:campaign.package_id||'',
   site_id:sites[0]?.id||'',contract_type:pkg?.package_type||'cabin',
-  duration_months:months,rented_area_m2:pkg?.pricing_mode==='sqm_month'?area:null,
+  duration_months:months,rented_area_m2:area,
   start_date:start,end_date:start&&months>0?addDays(plusMonths(start,months),-1):'',
   amount:Number(campaign.price),currency:campaign.currency,ad_faces:campaignFaces(campaign,pkg),
   campaign_title_snapshot:campaign.title,
@@ -2571,7 +2588,7 @@ function contractCampaignSummary(v){
  return '<section class="contract-campaign-info full"><h3>تفاصيل الحملة المنقولة تلقائياً إلى العقد</h3>'+
   '<div class="contract-campaign-grid">'+
   line('العميل',customer?.name||v.customer_name_snapshot||'—')+
-  line('الباقة',pack?.name||v.package_name_snapshot||'—')+
+  line('الفئات',current.package_name_snapshot||campaignGroupName(cam,sites.map(site=>site.id)))+
   line('عدد القطع المتفق عليها',total)+
   line('عدد الأوجه',campaignFacesText(current,pack))+
   line('المواقع المعيّنة فعلياً',sites.length)+
@@ -2636,9 +2653,9 @@ function fieldHtml(f,v,all){
     '<option value="1"'+(campaignFaces(v,pkg)===1?' selected':'')+'>وجه واحد — خصم 50%</option>'+
     '</select><small>الخصم ينطبق على الباقات A وB وC وD فقط.</small></label>';
   }
-  if(k==='campaigns'&&id==='quantity'&&lookup('packages',v.package_id)?.pricing_mode==='sqm_month')return '';
+  if(k==='campaigns'&&id==='quantity'&&(campaignGroups(v,s.modal?.siteIds||[]).length>1||lookup('packages',v.package_id)?.pricing_mode==='sqm_month'))return '';
  if(k==='campaigns'&&id==='requested_area_m2')return ''; // E takes the area directly from selected registered rooftops.
- if(k==='campaigns'&&id==='months'&&v.package_id){const pack=lookup('packages',v.package_id);return '<label class="field"><span>مدة الإعلان بالأشهر</span><select name="months" required>'+packageMonths(pack).map(m=>'<option value="'+m+'" '+(Number(val)===m?'selected':'')+'>'+m+' '+(m===1?'شهر':'أشهر')+'</option>').join('')+'</select></label>';}
+ if(k==='campaigns'&&id==='months'&&v.package_id){return '<label class="field"><span>مدة الإعلان بالأشهر</span><select name="months" required>'+campaignCommonMonths(v,s.modal?.siteIds||[]).map(m=>'<option value="'+m+'" '+(Number(val)===m?'selected':'')+'>'+m+' '+(m===1?'شهر':'أشهر')+'</option>').join('')+'</select></label>';}
  if(id==='governorate')return governorateField(id,label,val,required);
  if(type==='computed')return '<label class="field"><span>'+E(label)+'</span><output class="computed-area" data-area-output>'+E(fmt(Number(v?.width_m||0)*Number(v?.height_m||0)))+' م²</output><small class="subtle">تُحسب تلقائياً: الطول × العرض</small></label>';
  if(k==='customer_contracts'&&id==='contract_type'){const type=lookup('packages',v.package_id)?.package_type||v.contract_type||'cabin';return '<label class="field"><span>نوع العقد من الباقة الإعلانية</span><output class="computed-area">'+E(labels[type]||type)+'</output><input type="hidden" name="contract_type" value="'+E(type)+'"></label>';}
@@ -2671,19 +2688,14 @@ function fieldHtml(f,v,all){
  return '<label class="field"><span>'+E(label)+(required?' *':'')+'</span><input name="'+id+'" type="'+type+'" '+req+' '+extra+' value="'+E(val)+'">'+(monetary?'<small class="conversion-hint" data-money-hint="'+id+'">'+E(moneyHint(val,fieldCurrency(k,v)))+'</small>':'')+'</label>';
 }
 function selectedSiteCards(v){
- const selected=s.modal?.siteIds||[];
- const pkg=lookup('packages',v.package_id);
- if(!pkg)return '<div class="notice full">اختَر نوع الإعلان / الباقة A–E أولاً حتى تظهر القطع التابعة إلها فقط.</div>';
- const matches=s.data.ad_sites.filter(x=>siteMatchesPackage(x,pkg.id));
- const rows=matches.filter(x=>(x.active!==false||selected.includes(x.id))&&!campaignSiteConflict(x.id,v));
- const reservedCount=matches.filter(x=>campaignSiteConflict(x.id,v)).length;
+ const selected=s.modal?.siteIds||[],packs=s.data.packages.filter(p=>/^[A-E]$/i.test(p.code)).sort((a,b)=>a.code.localeCompare(b.code));
  const conflicts=reservedCampaignChoices(v,selected);
- const mismatch=selected.filter(id=>!siteMatchesPackage(lookup('ad_sites',id),pkg.id));
- const notice=(mismatch.length?'<div class="notice full">توجد '+mismatch.length+' قطع مرتبطة سابقاً بالحملة من باقة مختلفة. غيّر الباقة أو صحّح تصنيف القطع قبل الحفظ.</div>':'')+
-  (conflicts.length?'<div class="notice full">'+E(reservedCampaignMessage(conflicts))+' — غيّر مدة الحملة أو اختر قطعاً غير محجوزة.</div>':'');
- const bookingHint=reservedCount?'<small>'+reservedCount+' قطعة محجوزة خلال فترة الحملة المحددة، لذلك مخفية من الاختيار.</small>':'';
- if(!rows.length)return notice+'<div class="notice full">لا توجد قطع متاحة للباقة <b>'+E(pkg.code)+'</b> خلال الفترة المختارة. '+(reservedCount?'غيّر تاريخ البداية أو المدة للحصول على قطع متاحة.':'أضف قطعاً من قسم المواقع الإعلانية أو أدخل موقعاً إضافياً.')+'</div>';
- return notice+'<div class="full"><strong>القطع المتاحة للباقة '+E(pkg.code)+'</strong><p class="subtle">'+rows.length+' قطعة متاحة من نوع '+E(pkg.name)+' — المحجوزة بحملات متداخلة لا تظهر هنا. '+bookingHint+'</p><div class="site-picker">'+rows.map(x=>'<label class="site-option"><input type="checkbox" data-site-id="'+E(x.id)+'" '+(selected.includes(x.id)?'checked':'')+'><span><b>'+E(x.code)+' — '+E(x.name)+'</b><small>'+E(labels[x.site_type]||x.site_type)+' · '+E(x.governorate)+' · '+E(x.address)+(x.active===false?' · غير متاحة حالياً':'')+(x.rooftop_property_id?' · '+E(nameOf('properties',x.rooftop_property_id)):'')+(pkg.pricing_mode==='sqm_month'?' · '+(rooftopSiteArea(x)>0?E(fmt(rooftopSiteArea(x)))+' م²':'السطح بلا قياس مسجّل'):'')+'</small></span></label>').join('')+'</div></div>';
+ return '<section class="full"><strong>اختيار القطع من جميع الفئات A–E</strong><p class="subtle">حدد قطعاً من أكثر من فئة في الحملة نفسها. المحجوزة خلال الفترة المختارة لا تظهر.</p>'+
+ (conflicts.length?'<div class="notice">'+E(reservedCampaignMessage(conflicts))+'</div>':'')+
+ packs.map(pkg=>{
+  const rows=s.data.ad_sites.filter(x=>siteMatchesPackage(x,pkg.id)&&(selected.includes(x.id)||(x.active!==false&&!campaignSiteConflict(x.id,v))));
+  return '<h3>'+E(pkg.code+' — '+pkg.name)+'</h3><div class="site-picker">'+(rows.length?rows.map(x=>'<label class="site-option"><input type="checkbox" data-site-id="'+E(x.id)+'" '+(selected.includes(x.id)?'checked':'')+'><span><b>'+E(x.code)+' — '+E(x.name)+'</b><small>'+E(x.address||'')+(pkg.pricing_mode==='sqm_month'?' · '+E(fmt(rooftopSiteArea(x)))+' م²':'')+'</small></span></label>').join(''):'<small>لا توجد قطع متاحة</small>')+'</div>';
+ }).join('')+'</section>';
 }
 
 function relatedDetails(k,v){
@@ -3126,7 +3138,7 @@ function modalHtml(){
  if(k==='company_expenses')return expenseInvoiceForm(v);
  if(k==='campaigns'){
   const steps=[['العميل والحملة',['customer_id','title','start_date']],['نوع الإعلان والمواقع',['package_id','locations','quantity']],['الأسعار والأشهر',['months','ad_faces','price','currency','next_payment_due_date']],['الدفعات والملاحظات',['notes']],['مراجعة وحفظ',[]]];
-  const stepFields=s.formStep<4?fields.filter(x=>steps[s.formStep][1].includes(x[0])).map(f=>fieldHtml(f,v,v)).join('')+(s.formStep===2?packagePricingInfo(v):''):review(v);
+  const stepFields=s.formStep<4?fields.filter(x=>steps[s.formStep][1].includes(x[0])&&!(s.formStep===1&&x[0]==='package_id'&&(s.modal.siteIds||[]).length)).map(f=>fieldHtml(f,v,v)).join('')+(s.formStep===2?packagePricingInfo(v):''):review(v);
   const client=lookup('customers',v.customer_id);
   const extra=s.formStep===0&&client?'<div class="notice full"><b>بيانات العميل:</b> '+E(client.name)+' · '+E(client.phone)+' · '+E(labels[client.status]||client.status)+'</div>':
    s.formStep===1?selectedSiteCards(v)+packagePricingInfo(v):
@@ -3176,7 +3188,7 @@ function modalHtml(){
   const campaignSelect=v.id?
    '<div class="notice"><b>الحملة المعتمدة:</b> '+E(v.campaign_title_snapshot||chosen?.title||'—')+' · <b>رقم العقد:</b> '+E(numberedContract(v.contract_number))+'</div>':
    '<label class="field full"><span>اختَر الحملة التي تريد إنشاء عقد لها *</span><select name="campaign_id" required><option value="">— اختر حملة محفوظة —</option>'+
-   campaigns.map(cam=>'<option value="'+E(cam.id)+'" '+(v.campaign_id===cam.id?'selected':'')+'>'+E(cam.title+' — '+nameOf('customers',cam.customer_id)+' — '+nameOf('packages',cam.package_id))+'</option>').join('')+
+   campaigns.map(cam=>'<option value="'+E(cam.id)+'" '+(v.campaign_id===cam.id?'selected':'')+'>'+E(cam.title+' — '+nameOf('customers',cam.customer_id)+' — '+campaignGroupName(cam,linkedSites(cam.id).map(site=>site.id)))+'</option>').join('')+
    '</select></label>';
   const fieldsToEdit=v.id?fields.filter(f=>f[0]!=='campaign_id'):fields.filter(f=>['company_representative','customer_representative','terms','notes'].includes(f[0]));
   return '<div class="overlay"><div class="modal"><div class="modalhead"><h2>'+(v.id?'تفاصيل وتعديل عقد '+E(numberedContract(v.contract_number)):'إنشاء عقد من حملة إعلانية')+'</h2><button class="close" data-action="close">'+uiIcon('x',19)+'</button></div>'+
@@ -3220,7 +3232,7 @@ function modalHtml(){
 
 function review(v){
  let ids=s.modal?.siteIds||[],names=ids.map(id=>lookup('ad_sites',id)).filter(Boolean).map(x=>x.code+' — '+x.name).join('، ');
- return '<div class="summary full">'+[['العميل',nameOf('customers',v.customer_id)],['الحملة',v.title],['الباقة',nameOf('packages',v.package_id)],['المواقع المختارة',names||v.locations||'—'],['تاريخ البداية',v.start_date||'لم يُحدد'],['الأشهر',v.months],['عدد الأوجه',campaignFacesText(v)],...(lookup('packages',v.package_id)?.pricing_mode==='sqm_month'?[['المساحة المحسوبة من الأسطح',fmt(campaignSiteArea(ids))+' م²']]:[]),['السعر الأصلي',money(v.price,v.currency)],['ما يعادله',money(equivalent(v.price,v.currency),s.displayCurrency)],['الدفعة الأولى',money(v.initial_payment_amount||0,v.currency)],['الملاحظات',v.notes]].map(([a,b])=>'<div><small>'+E(a)+'</small><b>'+E(b||'—')+'</b></div>').join('')+'</div>';
+ return '<div class="summary full">'+[['العميل',nameOf('customers',v.customer_id)],['الحملة',v.title],['الفئات',campaignGroupName(v,ids)],['المواقع المختارة',names||v.locations||'—'],['تاريخ البداية',v.start_date||'لم يُحدد'],['الأشهر',v.months],['عدد الأوجه',campaignFacesText(v)],...(campaignRoofIds(v,ids).length?[['المساحة المحسوبة من الأسطح',fmt(campaignSiteArea(campaignRoofIds(v,ids)))+' م²']]:[]),['السعر الأصلي',money(v.price,v.currency)],['ما يعادله',money(equivalent(v.price,v.currency),s.displayCurrency)],['الدفعة الأولى',money(v.initial_payment_amount||0,v.currency)],['الملاحظات',v.notes]].map(([a,b])=>'<div><small>'+E(a)+'</small><b>'+E(b||'—')+'</b></div>').join('')+'</div>';
 }
 
 
@@ -3358,6 +3370,7 @@ function customerContractPdfPayload(v){
   quantity:details.total||1,
   months:Number(v.duration_months)||0,
   adFaces:campaignFaces(v,pkg),
+   adFacesText:details.sites.some(x=>/^E[-_. ]/i.test(x.code||''))&&details.sites.some(x=>/^[A-D][-_. ]/i.test(x.code||''))?(campaignFaces(v,pkg)===1?'A–D: وجه واحد؛ E: مساحة':'A–D: وجهان؛ E: مساحة'):null,
   startDate:v.start_date,
   endDate:v.end_date,
   amount:Number(v.amount)||0,
@@ -3847,7 +3860,7 @@ function customerContractPreview(v){
  const selectedLocations=sites.map(x=>(x.code||'')+' — '+(x.name||'')).join('، ');
  const siteCards=sites.map(x=>'<div class="contract-preview-board"><b>'+E((x.code||'')+' — '+(x.name||''))+'</b><small>'+E([x.governorate,x.address].filter(Boolean).join('، ')||'—')+'</small></div>').join('');
  const record=(label,value)=>'<div><small>'+E(label)+'</small><strong>'+E(value??'—')+'</strong></div>';
- return '<div class="overlay print-overlay"><div class="modal print-modal"><div class="modalhead noprint"><h2>معاينة عقد الزبون</h2><button class="close" data-action="close">'+uiIcon('x',19)+'</button></div><article class="contract printed-contract" dir="rtl"><div class="contract-head"><div class="contract-number-top">رقم العقد: '+E(numberedContract(v.contract_number))+'</div><h3>معاينة بيانات عقد حجز وتأجير مساحة إعلانية للزبون</h3><small>نوع العقد: '+E(labels[v.contract_type]||v.contract_type)+'</small></div><div class="summary">'+record('الطرف الأول','الشركة')+record('الطرف الثاني (الزبون)',customer?.name||v.customer_name_snapshot||'—')+record('هاتف الشركة','07766663304 - 07866663304')+record('رقم هاتف الزبون',customer?.phone||'—')+record('اسم الباقة',pkg?.name||v.package_name_snapshot||'—')+record('عدد القطع المتفق عليها',total||'غير مسجل')+record('عدد الأوجه',campaignFacesText(v,pkg))+record('عدد المواقع المحددة',sites.length)+record('نوع المساحة',labels[v.contract_type]||v.contract_type)+record('الطول والعرض',dimension)+record('مدة العقد',v.duration_months+' شهر')+record('المساحة م²',v.package_area_snapshot?fmt(v.package_area_snapshot):(pkg?.area_m2?fmt(pkg.area_m2):'—'))+record('المواقع الإعلانية',selectedLocations||site?.name||v.site_name_snapshot||'لم يتم تحديد الموقع')+record('مواقع إضافية مسجلة',locations||'—')+record('الحملة',campaign?.title||'لا توجد حملة مرتبطة')+record('تاريخ البداية',v.start_date)+record('تاريخ النهاية',v.end_date)+record('القيمة المتفق عليها',money(v.amount,v.currency))+record('المدير المفوض',v.company_representative||'—')+record('ممثل الزبون',v.customer_representative||'—')+'</div>'+(customerContractPaymentRows(v,{amount:v.amount,currency:v.currency}).length?'<h3>جدول الدفعات المالية</h3>'+customerPaymentRowsHtml(customerContractPaymentRows(v,{amount:v.amount,currency:v.currency}),v.currency):'')+'<h3>القطع والمواقع الإعلانية المشمولة بالعقد</h3><div class="contract-preview-sites">'+(siteCards||'<p>لا توجد قطع محددة بالرموز، راجع معلومات الموقع الإضافية.</p>')+'</div><h3>مواصفات المساحة الإعلانية</h3><p class="legal-text">'+E(specs)+'</p><h3>ملاحظات الحملة المسجلة</h3><p class="legal-text">'+E(notes||'—')+'</p><h3>الشروط والتواقيع — الصفحة الثانية</h3><p class="legal-text">تُطبع الشروط والتواقيع في صفحة مستقلة بعد العقد. يمكن تعديل نصوص الشروط وبيانات الطرفين قبل إصدار ملف PDF.</p><p class="print-note">تُراجع هذه المسودة مع الإدارة القانونية قبل اعتمادها كصيغة تعاقد نهائية.</p></article><div class="lease-preview-actions noprint"><button type="button" class="btn" data-customer-pdf="'+E(v.id)+'" data-pdf-mode="preview">'+uiIcon('printer',16)+' مراجعة البنود وتجهيز PDF</button><button type="button" class="btn secondary" data-edit="customer_contracts:'+E(v.id)+'">'+uiIcon('pencil',16)+' تعديل بيانات العقد</button>'+customerContractPaymentAction(v)+'<button class="btn secondary" data-action="close">إغلاق</button></div><p class="subtle contract-pdf-source-note noprint">المحتوى للمراجعة فقط؛ ملف PDF النهائي يستخدم قالب الشركة الأصلي في صفحتين مستقلتين، وأي تعديل قبل الطباعة لا يغيّر السجل المحفوظ.</p></div></div>';
+ return '<div class="overlay print-overlay"><div class="modal print-modal"><div class="modalhead noprint"><h2>معاينة عقد الزبون</h2><button class="close" data-action="close">'+uiIcon('x',19)+'</button></div><article class="contract printed-contract" dir="rtl"><div class="contract-head"><div class="contract-number-top">رقم العقد: '+E(numberedContract(v.contract_number))+'</div><h3>معاينة بيانات عقد حجز وتأجير مساحة إعلانية للزبون</h3><small>نوع العقد: '+E(labels[v.contract_type]||v.contract_type)+'</small></div><div class="summary">'+record('الطرف الأول','الشركة')+record('الطرف الثاني (الزبون)',customer?.name||v.customer_name_snapshot||'—')+record('هاتف الشركة','07766663304 - 07866663304')+record('رقم هاتف الزبون',customer?.phone||'—')+record('الفئات',v.package_name_snapshot||pkg?.name||'—')+record('عدد القطع المتفق عليها',total||'غير مسجل')+record('عدد الأوجه',campaignFacesText(v,pkg))+record('عدد المواقع المحددة',sites.length)+record('نوع المساحة',labels[v.contract_type]||v.contract_type)+record('الطول والعرض',dimension)+record('مدة العقد',v.duration_months+' شهر')+record('المساحة م²',v.package_area_snapshot?fmt(v.package_area_snapshot):(pkg?.area_m2?fmt(pkg.area_m2):'—'))+record('المواقع الإعلانية',selectedLocations||site?.name||v.site_name_snapshot||'لم يتم تحديد الموقع')+record('مواقع إضافية مسجلة',locations||'—')+record('الحملة',campaign?.title||'لا توجد حملة مرتبطة')+record('تاريخ البداية',v.start_date)+record('تاريخ النهاية',v.end_date)+record('القيمة المتفق عليها',money(v.amount,v.currency))+record('المدير المفوض',v.company_representative||'—')+record('ممثل الزبون',v.customer_representative||'—')+'</div>'+(customerContractPaymentRows(v,{amount:v.amount,currency:v.currency}).length?'<h3>جدول الدفعات المالية</h3>'+customerPaymentRowsHtml(customerContractPaymentRows(v,{amount:v.amount,currency:v.currency}),v.currency):'')+'<h3>القطع والمواقع الإعلانية المشمولة بالعقد</h3><div class="contract-preview-sites">'+(siteCards||'<p>لا توجد قطع محددة بالرموز، راجع معلومات الموقع الإضافية.</p>')+'</div><h3>مواصفات المساحة الإعلانية</h3><p class="legal-text">'+E(specs)+'</p><h3>ملاحظات الحملة المسجلة</h3><p class="legal-text">'+E(notes||'—')+'</p><h3>الشروط والتواقيع — الصفحة الثانية</h3><p class="legal-text">تُطبع الشروط والتواقيع في صفحة مستقلة بعد العقد. يمكن تعديل نصوص الشروط وبيانات الطرفين قبل إصدار ملف PDF.</p><p class="print-note">تُراجع هذه المسودة مع الإدارة القانونية قبل اعتمادها كصيغة تعاقد نهائية.</p></article><div class="lease-preview-actions noprint"><button type="button" class="btn" data-customer-pdf="'+E(v.id)+'" data-pdf-mode="preview">'+uiIcon('printer',16)+' مراجعة البنود وتجهيز PDF</button><button type="button" class="btn secondary" data-edit="customer_contracts:'+E(v.id)+'">'+uiIcon('pencil',16)+' تعديل بيانات العقد</button>'+customerContractPaymentAction(v)+'<button class="btn secondary" data-action="close">إغلاق</button></div><p class="subtle contract-pdf-source-note noprint">المحتوى للمراجعة فقط؛ ملف PDF النهائي يستخدم قالب الشركة الأصلي في صفحتين مستقلتين، وأي تعديل قبل الطباعة لا يغيّر السجل المحفوظ.</p></div></div>';
 }
 
 function previewHtml(v){
@@ -4166,8 +4179,7 @@ function bind(){
  document.querySelectorAll('[data-site-id]').forEach(x=>x.onchange=()=>{
   captureForm(form);
   s.modal.siteIds=[...document.querySelectorAll('[data-site-id]:checked')].map(a=>a.dataset.siteId);
-  if(!v.id)v.quantity=Math.max(1,s.modal.siteIds.length);
-  refreshCampaignQuote();
+  v.quantity=Math.max(1,s.modal.siteIds.length); s.modal.autoPrice=true;refreshCampaignQuote();
   render();
  });
  for(const name of ['price','rent_total','amount','paid_amount','initial_payment_amount']){
@@ -4259,7 +4271,7 @@ function bind(){
   captureForm(form);
   const p=lookup('packages',pack.value);
   v.package_id=pack.value;
-  if(v.id)s.modal.contractSiteIds=(s.modal.contractSiteIds||[]).filter(id=>siteMatchesPackage(lookup('ad_sites',id),v.package_id));
+  // Keep the existing contract's sites when changing the legacy package anchor.
   if(v.site_id&&!siteMatchesPackage(lookup('ad_sites',v.site_id),v.package_id))v.site_id='';
   if(p){v.contract_type=p.package_type;v.currency=p.currency;if(!v.id){v.duration_months=p.default_months;refreshCustomerContractQuote();}}
   render();
@@ -4275,7 +4287,7 @@ function bind(){
   captureForm(form);
   const before=(s.modal.siteIds||[]).length;
   v.package_id=pack.value;
-  s.modal.siteIds=(s.modal.siteIds||[]).filter(id=>siteMatchesPackage(lookup('ad_sites',id),v.package_id));
+  // Keep selected boards when switching categories.
   const removed=before-s.modal.siteIds.length;
   if(!v.id)v.quantity=Math.max(1,s.modal.siteIds.length);
   const p=lookup('packages',v.package_id);
@@ -4466,7 +4478,7 @@ function formValidate(k,v){
   if(v.end_date<v.start_date||!v.start_date||!v.end_date)throw Error('تأكد من تواريخ عقد الزبون');
   if(!(Number(v.amount)>=0))throw Error('مبلغ عقد الزبون غير صالح');
   if(v.campaign_id&&!v.id){const cam=lookup('campaigns',v.campaign_id);if(!cam||cam.customer_id!==v.customer_id||(cam.package_id&&cam.package_id!==v.package_id))throw Error('الحملة المختارة يجب أن تكون لنفس الزبون والباقة');}
-  if(!v.id&&v.site_id&&!siteMatchesPackage(lookup('ad_sites',v.site_id),v.package_id))throw Error('موقع عقد الزبون لا يتبع الباقة الإعلانية المختارة');
+  if(!v.id&&v.site_id&&!linkedSites(v.campaign_id).some(site=>site.id===v.site_id))throw Error('الموقع غير مرتبط بالحملة');
  }
  if(['landlords','customers'].includes(k)&&v.alternate_phone&&!/^[0-9]{11}$/.test(v.alternate_phone))throw Error('الهاتف البديل يجب أن يكون 11 رقم');
  if(k==='landlords'&&(!/^[0-9]{11}$/.test(v.phone)||(v.national_id&&!/^[0-9]{12}$/.test(v.national_id))))throw Error('هاتف المالك 11 رقم، ورقم البطاقة عند إدخاله 12 رقم');
@@ -4477,26 +4489,18 @@ function formValidate(k,v){
   const prefix=codedSitePackage(v.code);
   if(prefix&&String(classified.code||'').trim().toUpperCase()!==prefix)throw Error('رمز القطعة '+v.code+' لا يطابق الباقة '+classified.code+' المحددة');
   if(!siteCodeForPackage(v.code,v.package_id))throw Error('اكتب رقم القطعة بالأرقام فقط، مثلاً 1 ليصبح A-1');
-  if(v.id&&s.data.campaign_sites.some(link=>link.site_id===v.id&&lookup('campaigns',link.campaign_id)?.package_id&&lookup('campaigns',link.campaign_id).package_id!==v.package_id))
+  if(v.id&&s.data.campaign_sites.some(link=>link.site_id===v.id)&&sitePackageId(lookup('ad_sites',v.id))!==v.package_id)
    throw Error('القطعة مرتبطة بحملة من باقة أخرى. غيّر مواقع تلك الحملة قبل تعديل باقة القطعة.');
  }
  if(k==='campaigns'){
   const pkg=lookup('packages',v.package_id);
-  if(pkg&&packageRates(pkg).length){
-   if(!packageRate(pkg,v.months))throw Error('هذه المدة غير مسعّرة في الباقة. اختر مدة من الخيارات الرسمية.');
-   if(pkg.pricing_mode==='sqm_month'){
-    const selected=s.modal?.siteIds||[],roofs=selectedRooftopAreas(selected);
-    if(!selected.length)throw Error('اختَر سطحاً إعلانياً من الباقة E، فالمساحة تُؤخذ من قياس السطح المسجل');
-    if(roofs.invalid.length)throw Error('لا يمكن احتساب مساحة الباقة E للقطع: '+roofs.invalid.join('، ')+'؛ اربط كل قطعة بسطح ذي قياس صحيح');
-    if(!(roofs.area>0))throw Error('مساحة السطح المسجل غير صحيحة، صحّح الطول والعرض في قسم الأسطح');
-   }
-  }
+  const groupError=campaignGroupError(v,s.modal.siteIds||[]);if(groupError)throw Error(groupError);
   if(!lookup('customers',v.customer_id))throw Error('اختر عميلاً مسجلاً أولاً');
   if(!v.start_date||!/^\d{4}-\d{2}-\d{2}$/.test(String(v.start_date)))throw Error('حدد تاريخ بدء الحملة قبل حفظها');
   if(!pkg)throw Error('حدد نوع الإعلان والباقة A إلى E عند إنشاء الحملة');
   if(!s.modal.siteIds?.length&&!String(v.locations||'').trim())throw Error('حدد موقعاً إعلانياً مسجلاً أو أضف موقعاً في الملاحظات النصية');
   if(s.modal.siteIds?.some(id=>!lookup('ad_sites',id)))throw Error('أحد المواقع المختارة غير مسجل');
-  if(s.modal.siteIds?.some(id=>!siteMatchesPackage(lookup('ad_sites',id),v.package_id)))throw Error('بعض القطع المختارة لا تتبع الباقة '+pkg.code+'، اختر قطعاً من نفس الباقة فقط');
+  
   if(!(Number(v.months)>0)||Number(v.price)<0)throw Error('أدخل عدد أشهر وسعراً صحيحين');
   if(v.next_payment_due_date&&(!/^\d{4}-\d{2}-\d{2}$/.test(String(v.next_payment_due_date))||v.next_payment_due_date<v.start_date))throw Error('موعد الدفعة القادمة لازم يكون بتاريخ صحيح بعد بداية الحملة');
   if(Number(v.initial_payment_amount||0)>Number(v.price))throw Error('الدفعة الأولى أكبر من سعر الحملة');
@@ -4768,10 +4772,7 @@ async function saveForm(form){
    }
   }
   if(s.formStep===1&&!lookup('packages',v.package_id)){toast('اختَر الباقة الإعلانية أولاً',true);return;}
-  if(s.formStep===1&&m.siteIds?.some(id=>!siteMatchesPackage(lookup('ad_sites',id),v.package_id))){toast('القطع المختارة لا تتبع الباقة المحددة، صحّح اختيار المواقع',true);return;}
-  if(s.formStep===1&&lookup('packages',v.package_id)?.pricing_mode==='sqm_month'&&(!m.siteIds?.length||selectedRooftopAreas(m.siteIds).invalid.length)){
-   toast('الباقة E تتطلب اختيار سطح مرتبط بعقار له قياس صحيح؛ لا تحتاج إدخال الأمتار يدوياً',true);return;
-  }
+  if(s.formStep===1&&campaignGroupError(v,m.siteIds||[])){toast(campaignGroupError(v,m.siteIds||[]),true);return;}
   if(s.formStep===1&&!m.siteIds?.length&&!String(v.locations||'').trim()){
    toast('حدد موقعاً من القائمة أو أدخل موقعاً إضافياً قبل المتابعة',true);return;
   }
@@ -4796,15 +4797,11 @@ async function saveForm(form){
    const serverConflicts=await freshCampaignConflicts(normalized,m.siteIds||[]);
    if(serverConflicts.length)throw Error(reservedCampaignMessage(serverConflicts));
    normalized.ad_faces=campaignFaces(v,pkg);
-   if(pkg?.pricing_mode==='sqm_month'){
-    const chosen=selectedRooftopAreas(m.siteIds||[]);
-    if(!(chosen.area>0)||!m.siteIds?.length||chosen.invalid.length)
-     throw Error('اختَر قطع الباقة E المرتبطة بأسطح مسجّلة لها مساحة صحيحة');
-    normalized.requested_area_m2=chosen.area;
-    normalized.quantity=Math.max(1,m.siteIds.length);
-   }else{
-    normalized.requested_area_m2=null;
-   }
+    const groups=campaignGroups(v,m.siteIds||[]),roofs=campaignRoofIds(v,m.siteIds||[]);
+    const groupError=campaignGroupError(v,m.siteIds||[]);
+    if(groupError)throw Error(groupError);
+    normalized.requested_area_m2=roofs.length?campaignSiteArea(roofs):null;
+    if(groups.length>1||pkg?.pricing_mode==='sqm_month')normalized.quantity=Math.max(1,m.siteIds.length);
   }
   if(k==='customer_contracts'&&!v.id){
    const cam=lookup('campaigns',v.campaign_id);
