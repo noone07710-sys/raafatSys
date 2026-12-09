@@ -301,10 +301,10 @@ function campaignCommonMonths(v,ids=[]){
 }
 function campaignRoofIds(v,ids=[]){return campaignGroups(v,ids).filter(g=>g.pkg.pricing_mode==='sqm_month').flatMap(g=>g.ids);}
 function campaignGroupError(v,ids=[]){
- const groups=campaignGroups(v,ids);if(!groups.length)return 'اختر فئة أو قطعاً إعلانية مسجلة';
+ const groups=campaignGroups(v,ids);if(!groups.length)return 'حدد نوع الإعلان والباقة A إلى E أو اختر قطعاً إعلانية مسجلة';
  for(const g of groups){
   if(!packageMonths(g.pkg).includes(Number(v.months)))return 'مدة غير مسعّرة للفئة '+g.pkg.code;
-  if(g.pkg.pricing_mode==='sqm_month'&&(!g.ids.length||selectedRooftopAreas(g.ids).invalid.length))return 'الفئة E تتطلب سطحاً مسجلاً بقياس صحيح';
+  if(g.pkg.pricing_mode==='sqm_month'){if(!g.ids.length)return 'اختَر سطحاً إعلانياً من الفئة E بقياس صحيح';const invalid=selectedRooftopAreas(g.ids).invalid;if(invalid.length)return 'لا يمكن احتساب مساحة الفئة E للقطع: '+invalid.join('، ');}
  }
  return '';
 }
@@ -327,7 +327,9 @@ function quoteCampaign(v,ids=[]){
 function refreshCampaignQuote(){
  if(s.modal?.table!=='campaigns')return;
  const v=s.modal.data,ids=s.modal.siteIds||[],groups=campaignGroups(v,ids);
+ const oldPkg=lookup('packages',v.package_id);
  if(ids.length&&groups.length){
+  if(oldPkg?.pricing_mode==='sqm_month'&&groups[0].pkg.pricing_mode!=='sqm_month')v.ad_faces=2;
   v.package_id=groups[0].pkg.id;
   if(groups.length>1||groups[0].pkg.pricing_mode==='sqm_month')v.quantity=ids.length;
  }
@@ -2534,7 +2536,7 @@ function packageRatesEditor(){
 function packagePricingInfo(v){
  const ids=s.modal?.siteIds||[],q=quoteCampaign(v,ids),currency=v.currency||'USD';
  if(!q)return '<div class="notice full">'+E(campaignGroupError(v,ids)||'اختر القطع والمدة لإظهار السعر')+'</div>';
- return '<div class="notice full"><b>التسعير حسب الفئات</b>'+q.lines.map(line=>'<div>'+E(line.code+' — '+line.quantity+' قطعة'+(line.area?' · '+fmt(line.area)+' م²':' · '+line.faces+' وجه')+' — '+money(line.total,currency))+'</div>').join('')+'<strong>الإجمالي: '+E(money(q.total,currency))+'</strong></div>';
+ return '<div class="notice full"><b>التسعير حسب الفئات</b>'+q.lines.map(line=>'<div>'+E(line.code+' — '+line.quantity+' قطعة'+(line.area?' · '+fmt(line.area)+' م²':' · '+line.faces+' وجه')+' — '+money(line.total,currency))+'</div>').join('')+(q.area?'<div class="campaign-auto-area">المساحة المحتسبة تلقائياً: '+E(fmt(q.area))+' م²</div>':'')+'<strong>الإجمالي: '+E(money(q.total,currency))+'</strong></div>';
 }
 
 function campaignContractData(campaign){
@@ -2590,7 +2592,7 @@ function contractCampaignSummary(v){
   line('العميل',customer?.name||v.customer_name_snapshot||'—')+
   line('الفئات',current.package_name_snapshot||campaignGroupName(cam,sites.map(site=>site.id)))+
   line('عدد القطع المتفق عليها',total)+
-  line('عدد الأوجه',campaignFacesText(current,pack))+
+  line('عدد الأوجه',campaignRoofIds(cam,sites.map(site=>site.id)).length&&campaignGroups(cam,sites.map(site=>site.id)).length>1?'A–D: '+campaignFacesText(current,pack)+'؛ E: مساحة':campaignFacesText(current,pack))+
   line('المواقع المعيّنة فعلياً',sites.length)+
   line('مدة الحملة',current.duration_months+' أشهر')+
   line('بداية الحملة',date||'غير محددة')+
@@ -2689,12 +2691,12 @@ function fieldHtml(f,v,all){
 }
 function selectedSiteCards(v){
  const selected=s.modal?.siteIds||[],packs=s.data.packages.filter(p=>/^[A-E]$/i.test(p.code)).sort((a,b)=>a.code.localeCompare(b.code));
- const conflicts=reservedCampaignChoices(v,selected);
+ const conflicts=reservedCampaignChoices(v,selected),reservedCount=s.data.ad_sites.filter(x=>sitePackageId(x)&&campaignSiteConflict(x.id,v)).length;
  return '<section class="full"><strong>اختيار القطع من جميع الفئات A–E</strong><p class="subtle">حدد قطعاً من أكثر من فئة في الحملة نفسها. المحجوزة خلال الفترة المختارة لا تظهر.</p>'+
- (conflicts.length?'<div class="notice">'+E(reservedCampaignMessage(conflicts))+'</div>':'')+
+ (reservedCount?'<p class="subtle">'+reservedCount+' قطعة محجوزة خلال الفترة المختارة.</p>':'')+(conflicts.length?'<div class="notice">'+E(reservedCampaignMessage(conflicts))+'</div>':'')+
  packs.map(pkg=>{
   const rows=s.data.ad_sites.filter(x=>siteMatchesPackage(x,pkg.id)&&(selected.includes(x.id)||(x.active!==false&&!campaignSiteConflict(x.id,v))));
-  return '<h3>'+E(pkg.code+' — '+pkg.name)+'</h3><div class="site-picker">'+(rows.length?rows.map(x=>'<label class="site-option"><input type="checkbox" data-site-id="'+E(x.id)+'" '+(selected.includes(x.id)?'checked':'')+'><span><b>'+E(x.code)+' — '+E(x.name)+'</b><small>'+E(x.address||'')+(pkg.pricing_mode==='sqm_month'?' · '+E(fmt(rooftopSiteArea(x)))+' م²':'')+'</small></span></label>').join(''):'<small>لا توجد قطع متاحة</small>')+'</div>';
+  return '<h3>'+E('القطع المتاحة للباقة '+pkg.code+' — '+pkg.name)+'</h3><div class="site-picker">'+(rows.length?rows.map(x=>'<label class="site-option"><input type="checkbox" data-site-id="'+E(x.id)+'" '+(selected.includes(x.id)?'checked':'')+'><span><b>'+E(x.code)+' — '+E(x.name)+'</b><small>'+E(x.address||'')+(pkg.pricing_mode==='sqm_month'?' · '+E(fmt(rooftopSiteArea(x)))+' م²':'')+'</small></span></label>').join(''):'<small>لا توجد قطع متاحة</small>')+'</div>';
  }).join('')+'</section>';
 }
 
@@ -3351,7 +3353,7 @@ function customerContractPdfPayload(v){
  const details=contractCampaignDetails(v);
  const dimension=v.package_dimensions_snapshot||
   (pkg?.width_m&&pkg?.height_m?fmt(pkg.width_m)+' × '+fmt(pkg.height_m)+' م':'—');
- const effectiveArea=Number(v.rented_area_m2)>0?fmt(v.rented_area_m2):
+ const effectiveArea=String(v.package_name_snapshot||'').includes(' + ')&&Number(v.package_area_snapshot)>0?fmt(v.package_area_snapshot):Number(v.rented_area_m2)>0?fmt(v.rented_area_m2):
   Number(v.package_area_snapshot)>0?fmt(v.package_area_snapshot):
   Number(pkg?.area_m2)>0?fmt(pkg.area_m2):'—';
  const sites=details.sites.length?details.sites:
