@@ -1005,10 +1005,10 @@ async function saveExpensePayment(form){
  if(!(s.staff?.role==='admin'||s.staff?.role==='custom_admin'&&canAccess('expenses','edit')))return toast('ليس لديك صلاحية إضافة دفعة.',true);
  const amount=Number(fd.get('payment_amount')),remaining=roundAmount(Number(expense.amount||0)-expensePaidAmount(expense)),date=String(fd.get('paid_at')||'');
  if(!Number.isFinite(amount)||amount<=0||amount>remaining+0.001)return toast('مبلغ الدفعة يجب أن يكون أكبر من صفر ولا يتجاوز المتبقي.',true);
- if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(date))return toast('حدد تاريخاً صحيحاً للدفعة.',true);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return toast('حدد تاريخاً صحيحاً للدفعة.',true);
  const payment={id:uid(),amount:roundAmount(amount),paid_at:date,payment_method:fd.get('payment_method')==='mastercard'?'mastercard':'cash',notes:String(fd.get('notes')||'').trim(),receipt_number:'EXP-'+Date.now().toString().slice(-8)};
  const history=[...(Array.isArray(expense.payment_history)?expense.payment_history:[]),payment],paid=roundAmount(expensePaidAmount(expense)+payment.amount);
- const update={payment_history:history,paid_amount:paid,expense_payment_status:paid>=Number(expense.amount)-0.001?'paid':'partial',payment_method:payment.payment_method};
+ const update={payment_history:history,paid_amount:paid,payment_method:payment.payment_method};
  try{if(s.demo)Object.assign(expense,update);else{const {data,error}=await s.client.from('company_expenses').update(update).eq('id',id).select('*').single();if(error)throw error;Object.assign(expense,data)}
  s.modal={kind:'expensePayments',expenseId:id};render();toast('تم حفظ الدفعة وإضافتها إلى سجل الفاتورة.');
  }catch(e){toast('تعذر حفظ الدفعة: '+(e.message||String(e)),true)}
