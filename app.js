@@ -1659,7 +1659,8 @@ function expenseReportModel(options={}){
   const categories=[...new Set(items.map(item=>EXPENSE_CATEGORY_LABELS[item.category]||item.category).filter(Boolean))];
   const descriptions=[...new Set(items.map(item=>item.description).filter(Boolean))];
   const detail=[e.title||'—',descriptions.filter(d=>d!==e.title).join('، '),categories.join('، '),departments.join('، '),e.paid_by?'المسؤول: '+e.paid_by:''].filter(Boolean).join(' — ');
-  return {id:e.id,receipt:e.receipt_number||'—',date:e.expense_date||'—',detail,
+  const ledger=(Array.isArray(e.payment_history)?e.payment_history:[]).map(p=>(p.paid_at||'—')+' · '+money(iqd(Number(p.amount||0)),'IQD')+' · '+(p.receipt_number||'—')).join(' | ')||'لا توجد دفعات مسجلة';
+  return {id:e.id,receipt:e.receipt_number||'—',date:e.expense_date||'—',detail,ledger,
    status:expensePaymentStatus(e),total,paid:settled,remaining:total-settled};
  });
  const totals=Object.fromEntries(['total','paid','remaining'].map(k=>[k,rows.reduce((n,row)=>n+row[k],0)]));
@@ -1667,7 +1668,7 @@ function expenseReportModel(options={}){
  return {rows,totals,filter,from,to,filterLabel:EXPENSE_REPORT_FILTERS[filter],companyName:companyValue('company_name'),date:today()};
 }
 function expenseReportPayload(m){
- const cols=[['receipt','رقم الوصل'],['date','التاريخ'],['detail','بيان المصروف / القسم / المسؤول'],['status','حالة التسديد'],['total','الإجمالي'],['paid','المسدد'],['remaining','المتبقي']].map(([key,label])=>({key,label}));
+ const cols=[['receipt','رقم الوصل'],['date','التاريخ'],['detail','بيان المصروف / القسم / المسؤول'],['ledger','سجل الدفعات'],['status','حالة التسديد'],['total','الإجمالي'],['paid','المسدد'],['remaining','المتبقي']].map(([key,label])=>({key,label}));
  const formatted=row=>({...row,total:money(row.total,'IQD'),paid:money(row.paid,'IQD'),remaining:money(row.remaining,'IQD')});
  const rows=m.rows.map(r=>formatted({...r,status:EXPENSE_PAYMENT_LABELS[r.status]}));
  if(rows.length)rows.push(formatted({receipt:'',date:'',detail:'إجمالي '+m.rows.length+' فاتورة',status:'الإجمالي',...m.totals}));
@@ -1694,8 +1695,8 @@ function expenseReportHtml(){
  const content=error?'<div class="notice">'+E(error)+'</div>':
  '<article class="campaign-statement expense-report" dir="rtl"><header><h2>'+E(m.companyName)+'</h2><h1>تقرير المصروفات — '+E(m.filterLabel)+'</h1><p>تاريخ التقرير: '+E(m.date)+' — عدد الفواتير: '+m.rows.length+' — العملة: الدينار العراقي</p></header>'+
  '<div class="expense-report-metrics">'+[['إجمالي المصروفات',m.totals.total],['المسدّد',m.totals.paid],['المتبقي',m.totals.remaining]].map(([label,value])=>'<div><small>'+E(label)+'</small><strong>'+E(money(value,'IQD'))+'</strong></div>').join('')+'</div>'+
- '<div class="expense-report-table"><table><thead><tr>'+['رقم الوصل','التاريخ','بيان المصروف','الحالة','الإجمالي','المسدّد','المتبقي'].map(x=>'<th>'+E(x)+'</th>').join('')+'</tr></thead><tbody>'+
- (m.rows.length?m.rows.map(r=>'<tr>'+[r.receipt,r.date,r.detail,EXPENSE_PAYMENT_LABELS[r.status],money(r.total,'IQD'),money(r.paid,'IQD'),money(r.remaining,'IQD')].map(cell).join('')+'</tr>').join(''):'<tr><td colspan="7">لا توجد فواتير مطابقة</td></tr>')+
+ '<div class="expense-report-table"><table><thead><tr>'+['رقم الوصل','التاريخ','بيان المصروف','سجل الدفعات','الحالة','الإجمالي','المسدّد','المتبقي'].map(x=>'<th>'+E(x)+'</th>').join('')+'</tr></thead><tbody>'+
+ (m.rows.length?m.rows.map(r=>'<tr>'+[r.receipt,r.date,r.detail,r.ledger,EXPENSE_PAYMENT_LABELS[r.status],money(r.total,'IQD'),money(r.paid,'IQD'),money(r.remaining,'IQD')].map(cell).join('')+'</tr>').join(''):'<tr><td colspan="8">لا توجد فواتير مطابقة</td></tr>')+
  '</tbody></table></div></article>';
  return '<div class="overlay"><div class="modal expense-report-modal" role="dialog" aria-modal="true"><div class="modalhead"><h2>طباعة تقرير المصروفات</h2><button type="button" class="close" data-action="close">'+uiIcon('x',18)+'</button></div>'+controls+actions+content+'</div></div>';
 }
