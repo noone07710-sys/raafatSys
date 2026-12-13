@@ -1793,7 +1793,7 @@ function expenseOverview(){
     (expense.transfer_proof_path?'<button class="linkbtn" type="button" data-expense-proof="'+E(expense.id)+'">'+
      uiIcon('image',14)+' صورة التحويل</button>':'')+
     (canEdit?'<button class="linkbtn" type="button" data-expense-payments="'+E(expense.id)+'">'+uiIcon('wallet',14)+' سجل الدفعات / إضافة دفعة</button>'+
-    '<button class="linkbtn" data-edit="company_expenses:'+E(expense.id)+'">+
+    '<button class="linkbtn" data-edit="company_expenses:'+E(expense.id)+'">'+
      uiIcon('pencil',14)+' تعديل الفاتورة</button>'+
      '<button class="linkbtn expense-delete-link" data-delete-expense="'+E(expense.id)+'">'+
      uiIcon('trash',14)+' حذف</button>':'')+
