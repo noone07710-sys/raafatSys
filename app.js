@@ -988,6 +988,37 @@ function expensePaymentStatus(expense){
  const total=Number(expense?.amount||0),paid=expensePaidAmount(expense);
  return paid<=0?'unpaid':paid>=total-0.001?'paid':'partial';
 }
+
+function openExpensePayments(id){
+ const expense=lookup('company_expenses',id);if(!expense)return toast('الفاتورة غير موجودة.',true);
+ s.modal={kind:'expensePayments',expenseId:id};render();
+}
+function expensePaymentsHtml(){
+ const expense=lookup('company_expenses',s.modal?.expenseId);if(!expense)return '<div class="notice">الفاتورة غير موجودة.</div>';
+ const history=Array.isArray(expense.payment_history)?expense.payment_history:[],remaining=Math.max(0,roundAmount(Number(expense.amount||0)-expensePaidAmount(expense)));
+ const rows=history.slice().sort((a,b)=>String(b.paid_at||'').localeCompare(String(a.paid_at||''))).map(p=>'<tr><td>'+E(p.receipt_number||'—')+'</td><td>'+E(p.paid_at||'—')+'</td><td>'+E(money(p.amount,expense.currency))+'</td><td>'+E(p.payment_method==='mastercard'?'ماستر كارد / تحويل':'نقداً')+'</td><td>'+E(p.notes||'—')+'</td><td><button class="btn secondary mini" type="button" data-expense-payment-receipt="'+E(expense.id)+'" data-payment-id="'+E(p.id)+'">طباعة الوصل</button></td></tr>').join('');
+ const canEdit=s.staff?.role==='admin'||s.staff?.role==='custom_admin'&&canAccess('expenses','edit');
+ return '<div class="overlay"><div class="modal expense-report-modal" role="dialog" aria-modal="true"><div class="modalhead"><div><h2>سجل دفعات المصروف</h2><p class="subtle">'+E(expense.title)+' · '+E(expense.receipt_number||expense.id)+'</p></div><button type="button" class="close" data-action="close">'+uiIcon('x',18)+'</button></div><div class="expense-report-metrics"><div><small>إجمالي الفاتورة</small><strong>'+E(money(expense.amount,expense.currency))+'</strong></div><div><small>المسدّد</small><strong>'+E(money(expensePaidAmount(expense),expense.currency))+'</strong></div><div><small>المتبقي</small><strong>'+E(money(remaining,expense.currency))+'</strong></div></div><div class="expense-report-table"><table><thead><tr><th>رقم الوصل</th><th>التاريخ</th><th>مبلغ الدفعة</th><th>طريقة الدفع</th><th>ملاحظات</th><th>الطباعة</th></tr></thead><tbody>'+(rows||'<tr><td colspan="6">لا توجد دفعات مسجلة بعد.</td></tr>')+'</tbody></table></div>'+(canEdit&&remaining>0?'<form id="expensePaymentForm" class="expense-invoice-form" style="margin-top:18px"><input type="hidden" name="expense_id" value="'+E(expense.id)+'"><div class="expense-invoice-section"><div class="expense-invoice-section-title"><strong>إضافة دفعة جديدة</strong><span>+</span></div><div class="expense-invoice-grid"><label class="field"><span>مبلغ الدفعة *</span><input name="payment_amount" type="number" min="0.01" max="'+E(remaining)+'" step="0.01" required></label><label class="field"><span>تاريخ الدفع *</span><input name="paid_at" type="date" value="'+today()+'" required></label><label class="field"><span>طريقة الدفع *</span><select name="payment_method"><option value="cash">نقداً</option><option value="mastercard">ماستر كارد / تحويل</option></select></label><label class="field"><span>ملاحظات</span><input name="notes" maxlength="300" placeholder="اختياري"></label></div><div class="actions"><button type="submit" class="btn">حفظ الدفعة</button></div></div></form>':'')+'</div></div>';
+}
+async function saveExpensePayment(form){
+ const fd=new FormData(form),id=String(fd.get('expense_id')||''),expense=lookup('company_expenses',id);if(!expense)return toast('الفاتورة غير موجودة.',true);
+ if(!(s.staff?.role==='admin'||s.staff?.role==='custom_admin'&&canAccess('expenses','edit')))return toast('ليس لديك صلاحية إضافة دفعة.',true);
+ const amount=Number(fd.get('payment_amount')),remaining=roundAmount(Number(expense.amount||0)-expensePaidAmount(expense)),date=String(fd.get('paid_at')||'');
+ if(!Number.isFinite(amount)||amount<=0||amount>remaining+0.001)return toast('مبلغ الدفعة يجب أن يكون أكبر من صفر ولا يتجاوز المتبقي.',true);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return toast('حدد تاريخاً صحيحاً للدفعة.',true);
+ const payment={id:uid(),amount:roundAmount(amount),paid_at:date,payment_method:fd.get('payment_method')==='mastercard'?'mastercard':'cash',notes:String(fd.get('notes')||'').trim(),receipt_number:'EXP-'+Date.now().toString().slice(-8)};
+ const history=[...(Array.isArray(expense.payment_history)?expense.payment_history:[]),payment],paid=roundAmount(expensePaidAmount(expense)+payment.amount);
+ const update={payment_history:history,paid_amount:paid,payment_method:payment.payment_method};
+ try{if(s.demo)Object.assign(expense,update);else{const {data,error}=await s.client.from('company_expenses').update(update).eq('id',id).select('*').single();if(error)throw error;Object.assign(expense,data)}
+ s.modal={kind:'expensePayments',expenseId:id};render();toast('تم حفظ الدفعة وإضافتها إلى سجل الفاتورة.');
+ }catch(e){toast('تعذر حفظ الدفعة: '+(e.message||String(e)),true)}
+}
+function printExpensePaymentReceipt(expenseId,paymentId){
+ const expense=lookup('company_expenses',expenseId),history=expense?.payment_history||[],idx=history.findIndex(x=>x.id===paymentId),p=history[idx];if(!expense||!p)return toast('تعذر العثور على الدفعة للطباعة.',true);
+ const tab=window.open('','_blank');if(!tab)return toast('اسمح بالنوافذ المنبثقة لطباعة الوصل.',true);
+ const remaining=Math.max(0,Number(expense.amount)-history.slice(0,idx+1).reduce((sum,x)=>sum+Number(x.amount||0),0));
+ tab.document.write('<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>وصل دفع مصروف</title><style>body{font-family:Arial,sans-serif;padding:32px;color:#17221d}h1{text-align:center}table{width:100%;border-collapse:collapse;margin-top:24px}td,th{border:1px solid #bbb;padding:12px;text-align:right}.amount{font-size:22px;font-weight:bold}.foot{margin-top:32px}</style><h1>شركة رأفت للدعاية والإعلان والتجارة العامة</h1><h2>وصل تسديد دفعة مصروف</h2><p>رقم الوصل: '+E(p.receipt_number||'—')+'</p><p>الفاتورة: '+E(expense.receipt_number||expense.title||expense.id)+'</p><table><tr><th>بيان المصروف</th><td>'+E(expense.title)+'</td></tr><tr><th>تاريخ الدفع</th><td>'+E(p.paid_at)+'</td></tr><tr><th>المبلغ المدفوع</th><td class="amount">'+E(money(p.amount,expense.currency))+'</td></tr><tr><th>طريقة الدفع</th><td>'+E(p.payment_method==='mastercard'?'ماستر كارد / تحويل':'نقداً')+'</td></tr><tr><th>ملاحظات</th><td>'+E(p.notes||'—')+'</td></tr><tr><th>المتبقي بعد الدفعة</th><td>'+E(money(remaining,expense.currency))+'</td></tr></table><p class="foot">توقيع المستلم: ____________________</p><script>window.onload=()=>window.print()</script></html>');tab.document.close();
+}
 const EXPENSE_PAYMENT_LABELS={paid:'مدفوعة بالكامل',partial:'مدفوعة جزئياً',unpaid:'غير مدفوعة'};
 function expenseItemDetailsText(expense){
  return expenseLineItems(expense).map(item=>item.description).filter(Boolean).join('، ');
@@ -1628,7 +1659,8 @@ function expenseReportModel(options={}){
   const categories=[...new Set(items.map(item=>EXPENSE_CATEGORY_LABELS[item.category]||item.category).filter(Boolean))];
   const descriptions=[...new Set(items.map(item=>item.description).filter(Boolean))];
   const detail=[e.title||'—',descriptions.filter(d=>d!==e.title).join('، '),categories.join('، '),departments.join('، '),e.paid_by?'المسؤول: '+e.paid_by:''].filter(Boolean).join(' — ');
-  return {id:e.id,receipt:e.receipt_number||'—',date:e.expense_date||'—',detail,
+  const ledger=(Array.isArray(e.payment_history)?e.payment_history:[]).map(p=>(p.paid_at||'—')+' · '+money(iqd(Number(p.amount||0)),'IQD')+' · '+(p.receipt_number||'—')).join(' | ')||'لا توجد دفعات مسجلة';
+  return {id:e.id,receipt:e.receipt_number||'—',date:e.expense_date||'—',detail,ledger,
    status:expensePaymentStatus(e),total,paid:settled,remaining:total-settled};
  });
  const totals=Object.fromEntries(['total','paid','remaining'].map(k=>[k,rows.reduce((n,row)=>n+row[k],0)]));
@@ -1636,7 +1668,7 @@ function expenseReportModel(options={}){
  return {rows,totals,filter,from,to,filterLabel:EXPENSE_REPORT_FILTERS[filter],companyName:companyValue('company_name'),date:today()};
 }
 function expenseReportPayload(m){
- const cols=[['receipt','رقم الوصل'],['date','التاريخ'],['detail','بيان المصروف / القسم / المسؤول'],['status','حالة التسديد'],['total','الإجمالي'],['paid','المسدد'],['remaining','المتبقي']].map(([key,label])=>({key,label}));
+ const cols=[['receipt','رقم الوصل'],['date','التاريخ'],['detail','بيان المصروف / القسم / المسؤول'],['ledger','سجل الدفعات'],['status','حالة التسديد'],['total','الإجمالي'],['paid','المسدد'],['remaining','المتبقي']].map(([key,label])=>({key,label}));
  const formatted=row=>({...row,total:money(row.total,'IQD'),paid:money(row.paid,'IQD'),remaining:money(row.remaining,'IQD')});
  const rows=m.rows.map(r=>formatted({...r,status:EXPENSE_PAYMENT_LABELS[r.status]}));
  if(rows.length)rows.push(formatted({receipt:'',date:'',detail:'إجمالي '+m.rows.length+' فاتورة',status:'الإجمالي',...m.totals}));
@@ -1663,8 +1695,8 @@ function expenseReportHtml(){
  const content=error?'<div class="notice">'+E(error)+'</div>':
  '<article class="campaign-statement expense-report" dir="rtl"><header><h2>'+E(m.companyName)+'</h2><h1>تقرير المصروفات — '+E(m.filterLabel)+'</h1><p>تاريخ التقرير: '+E(m.date)+' — عدد الفواتير: '+m.rows.length+' — العملة: الدينار العراقي</p></header>'+
  '<div class="expense-report-metrics">'+[['إجمالي المصروفات',m.totals.total],['المسدّد',m.totals.paid],['المتبقي',m.totals.remaining]].map(([label,value])=>'<div><small>'+E(label)+'</small><strong>'+E(money(value,'IQD'))+'</strong></div>').join('')+'</div>'+
- '<div class="expense-report-table"><table><thead><tr>'+['رقم الوصل','التاريخ','بيان المصروف','الحالة','الإجمالي','المسدّد','المتبقي'].map(x=>'<th>'+E(x)+'</th>').join('')+'</tr></thead><tbody>'+
- (m.rows.length?m.rows.map(r=>'<tr>'+[r.receipt,r.date,r.detail,EXPENSE_PAYMENT_LABELS[r.status],money(r.total,'IQD'),money(r.paid,'IQD'),money(r.remaining,'IQD')].map(cell).join('')+'</tr>').join(''):'<tr><td colspan="7">لا توجد فواتير مطابقة</td></tr>')+
+ '<div class="expense-report-table"><table><thead><tr>'+['رقم الوصل','التاريخ','بيان المصروف','سجل الدفعات','الحالة','الإجمالي','المسدّد','المتبقي'].map(x=>'<th>'+E(x)+'</th>').join('')+'</tr></thead><tbody>'+
+ (m.rows.length?m.rows.map(r=>'<tr>'+[r.receipt,r.date,r.detail,r.ledger,EXPENSE_PAYMENT_LABELS[r.status],money(r.total,'IQD'),money(r.paid,'IQD'),money(r.remaining,'IQD')].map(cell).join('')+'</tr>').join(''):'<tr><td colspan="8">لا توجد فواتير مطابقة</td></tr>')+
  '</tbody></table></div></article>';
  return '<div class="overlay"><div class="modal expense-report-modal" role="dialog" aria-modal="true"><div class="modalhead"><h2>طباعة تقرير المصروفات</h2><button type="button" class="close" data-action="close">'+uiIcon('x',18)+'</button></div>'+controls+actions+content+'</div></div>';
 }
@@ -1760,7 +1792,8 @@ function expenseOverview(){
     '<div class="expense-record-actions">'+
     (expense.transfer_proof_path?'<button class="linkbtn" type="button" data-expense-proof="'+E(expense.id)+'">'+
      uiIcon('image',14)+' صورة التحويل</button>':'')+
-    (canEdit?'<button class="linkbtn" data-edit="company_expenses:'+E(expense.id)+'">'+
+    (canEdit?'<button class="linkbtn" type="button" data-expense-payments="'+E(expense.id)+'">'+uiIcon('wallet',14)+' سجل الدفعات / إضافة دفعة</button>'+
+    '<button class="linkbtn" data-edit="company_expenses:'+E(expense.id)+'">+
      uiIcon('pencil',14)+' تعديل الفاتورة</button>'+
      '<button class="linkbtn expense-delete-link" data-delete-expense="'+E(expense.id)+'">'+
      uiIcon('trash',14)+' حذف</button>':'')+
@@ -3125,6 +3158,7 @@ function modalHtml(){
  if(s.modal?.kind==='staffRoleEditor')return staffRoleEditorHtml();
  if(s.modal?.kind==='hrDelete')return hrDeleteDialog();
  if(s.modal?.kind==='expenseReport')return expenseReportHtml();
+ if(s.modal?.kind==='expensePayments')return expensePaymentsHtml();
  if(s.modal?.kind==='campaignPaymentReport')return campaignPaymentReportHtml();
  if(s.modal?.kind==='payrollReport')return payrollReportHtml();
  if(s.modal?.kind==='payrollPayment')return payrollPaymentHtml();
@@ -4017,6 +4051,9 @@ function bind(){
   const input=$('#'+id);if(input)input.onchange=()=>{if(s.modal?.kind==='expenseReport'){s.modal[key]=input.value;render()}};
  }
  document.querySelectorAll('[data-expense-proof]').forEach(x=>x.onclick=()=>showExpenseTransferProof(x.dataset.expenseProof));
+ document.querySelectorAll('[data-expense-payments]').forEach(x=>x.onclick=()=>openExpensePayments(x.dataset.expensePayments));
+ document.querySelectorAll('[data-expense-payment-receipt]').forEach(x=>x.onclick=()=>printExpensePaymentReceipt(x.dataset.expensePaymentReceipt,x.dataset.paymentId));
+ const expensePaymentForm=$('#expensePaymentForm');if(expensePaymentForm)expensePaymentForm.onsubmit=e=>{e.preventDefault();saveExpensePayment(expensePaymentForm)};
  for(const [formId,inputId,buttonId,handler] of [
   ['hrDeleteForm','hrDeleteConfirmation','hrDeleteSubmit',hrDeleteConfirmed],
   ['deleteCampaignForm','deleteCampaignConfirmation','deleteCampaignSubmit',deleteCampaignConfirmed],
