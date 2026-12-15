@@ -181,6 +181,24 @@ test('salary register contains hire dates and dual-currency totals and deletion 
  assert.equal(s.modal,null);
 });
 
+test('paid salary status prints compactly with bounded row padding',()=>{
+ const {app}=fixture();
+ app.s.data.payroll_payments=[
+  {id:'pay-current',employee_id:'employee-1',salary_month:'2026-12-01',paid_at:'2026-12-12',amount:400000,currency:'IQD',paid_by:'مدير الحسابات'},
+  {id:'pay-old',employee_id:'employee-1',salary_month:'2026-11-01',paid_at:'2026-11-12',amount:400000,currency:'IQD',paid_by:'مدير الحسابات'}
+ ];
+ app.openPayrollReport();
+ const html=app.payrollReportHtml();
+ assert.match(html,/مستلم راتب/);
+ assert.match(html,/400,000 د\\.ع/);
+ assert.match(html,/2026-12-12/);
+ assert.match(html,/--payroll-row-padding:5px/,'one row must not receive oversized vertical padding');
+ assert.doesNotMatch(html,/--payroll-row-padding:52px/);
+ const row=app.payrollReportModel().rows[0];
+ assert.equal(row.receiptStatus,'مستلم راتب');
+ assert.equal(row.paidAmount,400000);
+});
+
 test('chosen due month is printed in salary register and controls the PDF filename rather than the generation date',async()=>{
  const {app,window}=fixture();
  app.openPayrollReport();
