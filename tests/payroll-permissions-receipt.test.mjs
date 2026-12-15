@@ -190,7 +190,7 @@ test('paid salary status prints compactly with bounded row padding',()=>{
  app.openPayrollReport();
  const html=app.payrollReportHtml();
  assert.match(html,/مستلم راتب/);
- assert.match(html,/400,000 د\\.ع/);
+ assert.ok(html.includes('400,000 د.ع'));
  assert.match(html,/2026-12-12/);
  assert.match(html,/--payroll-row-padding:5px/,'one row must not receive oversized vertical padding');
  assert.doesNotMatch(html,/--payroll-row-padding:52px/);
