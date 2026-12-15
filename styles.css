@@ -1161,21 +1161,21 @@
 .payroll-report th:nth-child(8){width:9%}
 @media print{
  .payroll-report-overlay,.payroll-report-modal,.payroll-report{width:100%!important;max-width:none!important;margin:0!important;padding:0!important}
- .payroll-report{font-size:8pt;line-height:1.15;overflow:visible!important}
- .payroll-report header{margin:0 0 2mm;padding-bottom:1.5mm;border-bottom-width:1px}
- .payroll-report header h1{font-size:14pt;margin:0 0 1mm;line-height:1.15}
- .payroll-report header h2{font-size:10pt;margin:0 0 1mm;line-height:1.1}
- .payroll-report header p{font-size:7pt;line-height:1.15}
- .payroll-report table{width:100%!important;font-size:var(--payroll-font-size,7.5pt)!important;line-height:1.12;table-layout:fixed}
- .payroll-report th{padding:2px 3px!important;font-size:7pt;line-height:1.1;overflow-wrap:anywhere}
- .payroll-report td{padding:var(--payroll-row-padding,2px) 3px!important;font-size:var(--payroll-font-size,7.5pt)!important;line-height:1.12;vertical-align:middle;overflow-wrap:anywhere}
+ .payroll-report{font-size:8.5pt;line-height:1.2;overflow:visible!important}
+ .payroll-report header{margin:0 0 3mm;padding-bottom:2mm;border-bottom-width:1px}
+ .payroll-report header h1{font-size:15.5pt;margin:0 0 1.5mm;line-height:1.2}
+ .payroll-report header h2{font-size:11.5pt;margin:0 0 1mm;line-height:1.15}
+ .payroll-report header p{font-size:7.8pt;line-height:1.2}
+ .payroll-report table{width:100%!important;font-size:var(--payroll-font-size,8.5pt)!important;line-height:1.2;table-layout:fixed}
+ .payroll-report th{padding:3px 4px!important;font-size:7.8pt;line-height:1.18;overflow-wrap:anywhere}
+ .payroll-report td{padding:var(--payroll-row-padding,3px) 4px!important;font-size:var(--payroll-font-size,8.5pt)!important;line-height:1.2;vertical-align:middle;overflow-wrap:anywhere}
  .payroll-report th:nth-child(7),.payroll-report td:nth-child(7){white-space:nowrap}
  .payroll-report tr{break-inside:avoid;page-break-inside:avoid}
- .payroll-report-totals{margin-top:2mm;gap:2mm}
- .payroll-total-chip{padding:3px 7px;border-radius:5px;border-inline-start-width:3px}
- .payroll-total-chip small{font-size:7pt;margin-bottom:1px;line-height:1.1}
- .payroll-total-chip strong{font-size:10pt;line-height:1.1}
- .payroll-report footer{margin-top:2mm;font-size:7pt;line-height:1.2}
+ .payroll-report-totals{margin-top:2.5mm;gap:3mm}
+ .payroll-total-chip{padding:4px 9px;border-radius:6px;border-inline-start-width:3px}
+ .payroll-total-chip small{font-size:7.8pt;margin-bottom:2px;line-height:1.15}
+ .payroll-total-chip strong{font-size:11.5pt;line-height:1.2}
+ .payroll-report footer{margin-top:3mm;font-size:8pt;line-height:1.3}
 }
 
 /* Customer payment statements: print the report, not the dashboard. */

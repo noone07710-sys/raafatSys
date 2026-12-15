@@ -258,7 +258,7 @@
   doc.setCreator('Raafat Sys — Tabular Reports');
   const isPayroll=Array.isArray(report.payrollTotals);
   // Keep payroll rows compact in landscape print; salary status must not inflate row height.
-  const rowFont=isPayroll?10.5:ROW_FONT,rowLine=isPayroll?13:ROW_LINE,headerFont=isPayroll?10.5:HEADER_FONT,headerHeight=isPayroll?36:HEADER_HEIGHT;
+  const rowFont=isPayroll?11.8:ROW_FONT,rowLine=isPayroll?14.5:ROW_LINE,headerFont=isPayroll?11.5:HEADER_FONT,headerHeight=isPayroll?40:HEADER_HEIGHT;
   let ctx=null,canvas=null,y=0,pageNo=0;
   const text=(value,x,baseline,size=10,color='#1e3430',bold=false)=>{
    ctx.font=(bold?'700 ':'500 ')+size+'px Cairo, Tahoma, Arial, sans-serif';
@@ -281,11 +281,11 @@
   function paintHeader(sheet,part,partCount,cols,widths){
    fill(0,0,PAGE.width,PAGE.height,'#ffffff');
    fill(0,0,PAGE.width,9,'#164638');
-   text(report.companyName||'شركة رأفت',PAGE.width-PAGE.margin,30,isPayroll?12:12,'#285544',true);
-   text(report.title,PAGE.width-PAGE.margin,56,isPayroll?18:17,'#143c30',true);
-   text(isPayroll&&report.monthLabel?'شهر الاستحقاق: '+report.monthLabel:(sheet.subtitle||sheet.name)+' — جدول '+part+' من '+partCount,PAGE.width-PAGE.margin,81,isPayroll?10.5:12,'#48695d',true);
-   text('عدد السجلات: '+(sheet.recordCount??(sheet.rows||[]).length),PAGE.margin+155,81,isPayroll?9:10,'#536960');
-   fill(PAGE.margin,98,W,1,'#dce6e0');
+   text(report.companyName||'شركة رأفت',PAGE.width-PAGE.margin,31,isPayroll?13:12,'#285544',true);
+   text(report.title,PAGE.width-PAGE.margin,59,isPayroll?19.5:17,'#143c30',true);
+   text(isPayroll&&report.monthLabel?'شهر الاستحقاق: '+report.monthLabel:(sheet.subtitle||sheet.name)+' — جدول '+part+' من '+partCount,PAGE.width-PAGE.margin,84,isPayroll?11.5:12,'#48695d',true);
+   text('عدد السجلات: '+(sheet.recordCount??(sheet.rows||[]).length),PAGE.margin+155,84,isPayroll?9.5:10,'#536960');
+   fill(PAGE.margin,102,W,1,'#dce6e0');
    fill(PAGE.margin,PAGE.height-39,W,1,'#dce6e0');
    text('صفحة '+pageNo,PAGE.margin+79,PAGE.height-18,9,'#667875');
    text('المصدر: بيانات النظام — '+String(report.generatedAt||'').slice(0,10),
@@ -299,8 +299,8 @@
     stroke(right-width,y,width,headerHeight,'#4b806c');
     const lines=arabicLines(ctx,allCols[c].label,width-12,headerFont);
     const maxLines=Math.min(3,lines.length);
-    const baseline=y+(isPayroll?21-(maxLines-1)*6:14+Math.max(0,(3-maxLines)*5));
-    for(let j=0;j<maxLines;j++)text(lines[j],right-7,baseline+j*(isPayroll?12:13),headerFont,'#ffffff',true);
+    const baseline=y+(isPayroll?22-(maxLines-1)*6.5:14+Math.max(0,(3-maxLines)*5));
+    for(let j=0;j<maxLines;j++)text(lines[j],right-7,baseline+j*(isPayroll?13.5:13),headerFont,'#ffffff',true);
     right-=width;
    }
    y+=headerHeight;
@@ -319,13 +319,13 @@
   async function drawRow(sheet,row,index,part,partCount,cols,widths){
    const widthsAll=[40,...widths],fields=[{key:'_index'},...cols],rowData={...row,_index:index+1};
    const cells=fields.map((col,ci)=>arabicLines(ctx,showCell(rowData[col.key]),widthsAll[ci]-13,rowFont));
-   const padding=isPayroll?Math.max(3,Math.min(7,Math.floor(56/Math.max(1,sheet.rows.length)))):13;
+   const padding=isPayroll?Math.max(4,Math.min(9,Math.floor(72/Math.max(1,sheet.rows.length)))):13;
    let offset=0,continued=false;
    // Tall notes wrap naturally and continue in the NEXT TABLE ROW on a later page
    // rather than losing text or forcing a single record to occupy its own page.
    const longest=Math.max(1,...cells.map(lines=>lines.length));
    while(offset<longest){
-    const reserve=isPayroll&&index===sheet.rows.length-1?105:0;
+    const reserve=isPayroll&&index===sheet.rows.length-1?110:0;
     const available=PAGE.bottom-y-13-reserve;
     const maxLines=Math.floor((available-padding)/rowLine);
     if(maxLines<1){await startPage(sheet,part,partCount,cols,widths);continue}
@@ -338,7 +338,7 @@
      fill(right-width,y,width,height,background);
      stroke(right-width,y,width,height);
      const chunk=cells[ci].slice(offset,offset+drawn);
-     if(ci===0&&continued)text(String(index+1)+'…',right-7,y+(isPayroll?padding/2+rowFont*1.25:16),rowFont,'#4a655c',true);
+     if(ci===0&&continued)text(String(index+1)+'…',right-7,y+(isPayroll?padding/2+rowFont*1.1:16),rowFont,'#4a655c',true);
      else for(let li=0;li<chunk.length;li++){
       const color=ci===0?'#275c44':'#192d2a';
       text(chunk[li],right-7,y+(isPayroll?padding/2+rowFont*1.25:17)+li*rowLine,rowFont,color,ci===0);
@@ -375,20 +375,20 @@
      }
     }
     if(report.payrollTotals&&partIndex===panels.length-1){
-     if(y+105>PAGE.bottom)await startPage(sheet,partIndex+1,panels.length,columns,widths);
+     if(y+110>PAGE.bottom)await startPage(sheet,partIndex+1,panels.length,columns,widths);
      y+=7;
-     const gap=12,cardWidth=(W-gap)/2,cardHeight=42;
+     const gap=14,cardWidth=(W-gap)/2,cardHeight=48;
      report.payrollTotals.forEach((total,i)=>{
       const right=PAGE.width-PAGE.margin-i*(cardWidth+gap),left=right-cardWidth;
       fill(left,y,cardWidth,cardHeight,i===0?'#edf6f1':'#edf3f8');
       stroke(left,y,cardWidth,cardHeight,i===0?'#b1cfc2':'#b9cbdc');
       fill(right-4,y,4,cardHeight,i===0?'#216456':'#365b7b');
-      text(total.label,right-12,y+14,9,'#4e6760',true);
-      text(total.value,right-12,y+32,13,i===0?'#216456':'#365b7b',true);
+      text(total.label,right-13,y+16,10,'#4e6760',true);
+      text(total.value,right-13,y+38,14,i===0?'#216456':'#365b7b',true);
      });
-     y+=56;
-     text('مسؤول الحسابات: __________________',PAGE.width-PAGE.margin-12,y,9,'#40534e');
-     text('المدير المفوض: __________________',PAGE.width/2-12,y,9,'#40534e');
+     y+=62;
+     text('مسؤول الحسابات: __________________',PAGE.width-PAGE.margin-12,y,10,'#40534e');
+     text('المدير المفوض: __________________',PAGE.width/2-12,y,10,'#40534e');
     }
    }
   }
