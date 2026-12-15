@@ -185,7 +185,7 @@
  // be pushed onto a separate column panel that looks like a missing field.
  const COMPACT_WIDTHS={
   'كشف المصروفات بالدينار العراقي':{receipt:105,date:112,detail:300,status:126,total:146,paid:147,remaining:147},
-  'كشف الرواتب الشهرية':{name:330,jobTitle:300,hiredAt:190,salaryText:263},
+  'كشف الرواتب الشهرية':{name:215,jobTitle:170,hiredAt:125,salaryText:150,paidAmountText:150,receiptStatus:170,paidAt:100},
   'العقارات والقطع حسب المالك':{
    ownerName:136,nationalId:153,phone:116,propertyName:132,
    dimensions:112,area:93,quantity:62,siteSummary:248

@@ -1151,11 +1151,14 @@
 .payroll-month-field{display:flex;align-items:center;gap:8px;font-weight:700;flex-wrap:wrap}
 .payroll-month-field input{border:1px solid #cedbd8;border-radius:9px;padding:8px 11px;background:var(--input-bg,#fff);color:#243b35;font:inherit}
 .payroll-report table{table-layout:fixed;width:100%}
-.payroll-report th:nth-child(1){width:5%}
-.payroll-report th:nth-child(2){width:30%}
-.payroll-report th:nth-child(3){width:26%}
-.payroll-report th:nth-child(4){width:18%}
-.payroll-report th:nth-child(5){width:21%}
+.payroll-report th:nth-child(1){width:4%}
+.payroll-report th:nth-child(2){width:20%}
+.payroll-report th:nth-child(3){width:17%}
+.payroll-report th:nth-child(4){width:12%}
+.payroll-report th:nth-child(5){width:14%}
+.payroll-report th:nth-child(6){width:13%}
+.payroll-report th:nth-child(7){width:11%}
+.payroll-report th:nth-child(8){width:9%}
 @media print{
  .payroll-report-overlay,.payroll-report-modal,.payroll-report{width:100%!important;max-width:none!important;margin:0!important;padding:0!important}
  .payroll-report header{margin:0 0 4mm;padding-bottom:3mm}

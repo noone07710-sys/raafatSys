@@ -1979,10 +1979,24 @@ async function hrDeleteConfirmed(form){
  }catch(e){toast('تعذر الحذف: '+(e.message||String(e)),true);if(button)button.disabled=false}
  finally{s.deletingHR=false}
 }
-function payrollReportRows(employees){
- return employees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar')).map(emp=>({
-  name:emp.name||'—',jobTitle:emp.job_title||'—',hiredAt:emp.hired_at||'—',salary:Number(emp.salary_amount)||0,currency:emp.salary_currency||'IQD'
- }));
+function payrollReportRows(employees,dueMonth){
+ const month=String(dueMonth||'').slice(0,7);
+ return employees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar')).map(emp=>{
+  const currency=emp.salary_currency||'IQD';
+  const payments=(s.data.payroll_payments||[]).filter(row=>
+   row.employee_id===emp.id&&String(row.salary_month||'').slice(0,7)===month);
+  const paidAmount=roundAmount(payments.reduce((total,row)=>
+   total+convert(Number(row.amount)||0,row.currency||currency,currency),0));
+  const latest=payments.slice().sort((a,b)=>
+   String(b.paid_at||'').localeCompare(String(a.paid_at||'')))[0];
+  const salary=Number(emp.salary_amount)||0;
+  const receiptStatus=paidAmount<=0?'غير مستلم':
+   paidAmount+0.005>=salary?'مستلم راتب':'مستلم جزئياً';
+  return {
+   name:emp.name||'—',jobTitle:emp.job_title||'—',hiredAt:emp.hired_at||'—',
+   salary,currency,paidAmount,paidAt:latest?.paid_at||'—',receiptStatus
+  };
+ });
 }
 function openPayrollReport(){
  if(!canAccess('employees','read'))return toast('ليس لديك صلاحية عرض تقرير الرواتب.',true);
@@ -1994,12 +2008,12 @@ function payrollDueMonth(value){
  return {month,label:names[Number(month.slice(5,7))-1]+' '+month.slice(0,4)};
 }
 function payrollReportModel(){
- const rows=payrollReportRows((s.data.employees||[]).filter(emp=>!s.modal.activeOnly||emp.active));
+ const due=payrollDueMonth(s.modal.dueMonth);
+ const rows=payrollReportRows((s.data.employees||[]).filter(emp=>!s.modal.activeOnly||emp.active),due.month);
  const rate=Number(s.settings.usd_iqd);
  const validRate=Number.isFinite(rate)&&rate>0;
  const totals=['IQD','USD'].map(currency=>({currency,amount:validRate?roundAmount(rows.reduce((n,r)=>n+convert(r.salary,r.currency,currency),0)):null,
   label:'إجمالي الرواتب '+(currency==='IQD'?'بالدينار العراقي: ':'بالدولار الأمريكي: ')})).map(t=>({...t,value:validRate?money(t.amount,t.currency):'سعر الصرف غير صالح'}));
- const due=payrollDueMonth(s.modal.dueMonth);
  return {rows,totals,companyName:companyValue('company_name'),date:today(),dueMonth:due.month,monthLabel:due.label,title:'كشف الرواتب المستحقة — '+due.label};
 }
 async function downloadPayrollReport(button){
@@ -2009,8 +2023,10 @@ async function downloadPayrollReport(button){
  s.downloadingPayrollReport=true;if(button)button.disabled=true;
  try{
   const m=payrollReportModel(),section={name:'كشف الرواتب الشهرية',columns:[
-   {key:'name',label:'اسم الموظف'},{key:'jobTitle',label:'المنصب'},{key:'hiredAt',label:'تاريخ المباشرة'},{key:'salaryText',label:'الراتب الشهري'}
-  ],rows:m.rows.map(r=>({...r,salaryText:money(r.salary,r.currency)}))};
+   {key:'name',label:'اسم الموظف'},{key:'jobTitle',label:'المنصب'},{key:'hiredAt',label:'تاريخ المباشرة'},
+   {key:'salaryText',label:'الراتب الشهري'},{key:'paidAmountText',label:'المبلغ المستلم'},
+   {key:'receiptStatus',label:'حالة الاستلام'},{key:'paidAt',label:'تاريخ الاستلام'}
+  ],rows:m.rows.map(r=>({...r,salaryText:money(r.salary,r.currency),paidAmountText:money(r.paidAmount,r.currency)}))};
   await writer.download({title:m.title,companyName:m.companyName,generatedAt:m.date,filenameBase:'كشف-الرواتب-'+m.dueMonth,dueMonth:m.dueMonth,monthLabel:m.monthLabel,sheets:[section],payrollTotals:m.totals.map(t=>({label:t.label,value:t.value}))},'pdf');
   toast('تم تنزيل تقرير الرواتب PDF.');
  }catch(e){toast('تعذر تنزيل التقرير: '+(e.message||String(e)),true)}
@@ -2024,8 +2040,8 @@ function payrollReportHtml(){
  '<div class="modalhead noprint"><h2>معاينة تقرير الرواتب</h2><button class="close" type="button" data-action="close">'+uiIcon('x',18)+'</button></div>'+
  '<div class="toolbar noprint"><label class="payroll-month-field"><span>شهر استحقاق الرواتب</span><input type="month" id="payrollReportDueMonth" value="'+E(dueMonth)+'" required></label><label><input type="checkbox" id="payrollReportActiveOnly" '+(s.modal.activeOnly?'checked':'')+'> الموظفون المتاحون للعمل فقط</label><button class="btn" type="button" data-action="print">'+uiIcon('printer',16)+' طباعة التقرير</button><button class="btn secondary" type="button" data-payroll-report-download>'+uiIcon('download',16)+' تنزيل PDF</button></div>'+
  '<article class="payroll-report" dir="rtl" style="--payroll-row-padding:'+rowPadding+'px"><header><h2>'+E(companyName)+'</h2><h1>'+E(title)+'</h1><p>شهر الاستحقاق: '+E(monthLabel)+' — تاريخ إعداد التقرير: '+E(date)+' — عدد الموظفين: '+rows.length+'</p></header>'+
- '<table><thead><tr><th>ت</th><th>اسم الموظف</th><th>المنصب</th><th>تاريخ المباشرة</th><th>الراتب الشهري</th></tr></thead><tbody>'+
- (rows.length?rows.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+E(r.name)+'</td><td>'+E(r.jobTitle)+'</td><td>'+E(r.hiredAt)+'</td><td>'+E(money(r.salary,r.currency))+'</td></tr>').join(''):'<tr><td colspan="5">لا توجد سجلات</td></tr>')+
+ '<table><thead><tr><th>ت</th><th>اسم الموظف</th><th>المنصب</th><th>تاريخ المباشرة</th><th>الراتب الشهري</th><th>المبلغ المستلم</th><th>حالة الاستلام</th><th>تاريخ الاستلام</th></tr></thead><tbody>'+
+ (rows.length?rows.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+E(r.name)+'</td><td>'+E(r.jobTitle)+'</td><td>'+E(r.hiredAt)+'</td><td>'+E(money(r.salary,r.currency))+'</td><td>'+E(money(r.paidAmount,r.currency))+'</td><td>'+E(r.receiptStatus)+'</td><td>'+E(r.paidAt)+'</td></tr>').join(''):'<tr><td colspan="8">لا توجد سجلات</td></tr>')+
  '</tbody></table><div class="payroll-report-totals">'+totals.map(t=>'<div class="payroll-total-chip '+(t.currency==='USD'?'usd':'iqd')+'"><small>'+E(t.label)+'</small><strong dir="auto">'+E(t.value)+'</strong></div>').join('')+'</div>'+
  '<footer>مسؤول الحسابات: __________________ &nbsp; &nbsp; المدير المفوض: __________________</footer></article></div></div>';
 }
